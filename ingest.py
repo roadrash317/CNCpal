@@ -10,13 +10,12 @@ from supabase import create_client, Client
 # Clear any lingering system environment variables
 os.environ.pop("SUPABASE_URL", None)
 os.environ.pop("SUPABASE_KEY", None)
-os.environ.pop("OPENAI_API_KEY", None)
 os.environ.pop("LLAMA_CLOUD_API_KEY", None)
 
 # =====================================================================
 # 1. CONFIGURATION (Paste your exact keys inside the quotes)
 # =====================================================================
-OPENAI_KEY   = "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"
+OPENAI_KEY = os.environ.get("OPENAI_KEY", "")
 LLAMA_KEY    = "llx-6SAo9OrCogSq1DGMWXNE69jAyrNZrCtjPU1sv3ELjTvj2dhl"
 SUPABASE_URL = "https://supabase.co"
 SUPABASE_KEY = "sb_secret_k_d62JLkn0IVE5lhzrDNNw_XkHF0DVR"
