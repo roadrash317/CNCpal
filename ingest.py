@@ -180,10 +180,12 @@ class ToolIngestionPipeline:
 # 4. EXECUTION
 # =====================================================================
 if __name__ == "__main__":
-    pipeline = ToolIngestionPipeline()
-    catalog_pdf = "widia_turning_catalog.pdf"
+    import sys
+
+    # Usage: python ingest.py [path/to/catalog.pdf]
+    catalog_pdf = sys.argv[1] if len(sys.argv) > 1 else "sandvik_coromill_brochure.pdf"
 
     if os.path.exists(catalog_pdf):
-        pipeline.run_pipeline(catalog_pdf)
+        ToolIngestionPipeline().run_pipeline(catalog_pdf)
     else:
-        print(f"Missing PDF: Drag and drop '{catalog_pdf}' into the root file panel on the left.")
+        print(f"Missing PDF: '{catalog_pdf}'. Usage: python ingest.py path/to/catalog.pdf")
