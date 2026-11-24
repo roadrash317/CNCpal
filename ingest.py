@@ -1,69 +1,20 @@
+"""Extract cutting tool speeds/feeds from a text-based PDF catalog into Supabase."""
 import os
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import List
+
 import instructor
 import pymupdf  # PyMuPDF (a.k.a. fitz) - free, local PDF text/table extraction
 from openai import OpenAI
-from pydantic import BaseModel, Field
-from supabase import create_client, Client
 
-from dotenv import load_dotenv
+from cncpal_common import ToolCatalogExtraction, get_supabase, require_env, upsert_tools
 
 # =====================================================================
-# 1. CONFIGURATION (loaded from environment variables / a local .env file)
-# =====================================================================
-# Copy .env.example to .env and fill in your values. Never commit .env.
-load_dotenv()
-
-
-def require_env(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value:
-        raise SystemExit(f"Missing required environment variable: {name} (see .env.example)")
-    return value
-
-
-OPENAI_KEY = require_env("OPENAI_API_KEY")
-SUPABASE_URL = require_env("SUPABASE_URL").rstrip("/")
-SUPABASE_KEY = require_env("SUPABASE_KEY")
-
-# Supabase project URLs look like https://<project-ref>.supabase.co
-if not SUPABASE_URL.startswith("https://") or SUPABASE_URL in ("https://supabase.co", "https://www.supabase.co"):
-    raise SystemExit(
-        "SUPABASE_URL must be your project's URL, e.g. https://abcdefghijklmnop.supabase.co "
-        "(Supabase dashboard -> Project Settings -> API)."
-    )
-
-# =====================================================================
-# 2. DATA SCHEMAS
-# =====================================================================
-class CuttingParameters(BaseModel):
-    vc_m_min: float = Field(description="Cutting speed (Vc) in meters per minute")
-    fn_mm_rev: float = Field(description="Feed per revolution (fn) in mm/rev")
-    ap_mm: Optional[float] = Field(default=None, description="Depth of cut (ap) in mm")
-
-class CuttingToolSpec(BaseModel):
-    brand: str = Field(description="Manufacturer brand, e.g., Widia, Iscar")
-    catalog_number: str = Field(description="Exact catalog code, e.g., CNMG 432 RH WP35CT")
-    insert_shape: str = Field(description="Insert shape geometry, e.g., CNMG")
-    grade: str = Field(description="Insert grade designation, e.g., WP35CT, IC907")
-    workpiece_material_group: str = Field(description="ISO material group or specific alloy name, e.g., 440C, M group")
-    recommended_params: CuttingParameters
-    modifiers: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Manufacturer-specific application limits, chipbreakers, or coolant notes"
-    )
-
-class ToolCatalogExtraction(BaseModel):
-    tools: List[CuttingToolSpec]
-
-# =====================================================================
-# 3. INGESTION ENGINE
+# INGESTION ENGINE
 # =====================================================================
 class ToolIngestionPipeline:
     def __init__(self):
-        self.openai_client = instructor.from_openai(OpenAI(api_key=OPENAI_KEY))
-        self.supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+        self.openai_client = instructor.from_openai(OpenAI(api_key=require_env("OPENAI_API_KEY")))
+        self.supabase = get_supabase()
 
     def extract_pages_from_pdf(self, file_path: str) -> List[str]:
         """Extract each page locally with PyMuPDF: tables as markdown, then the page text.
@@ -116,38 +67,8 @@ class ToolIngestionPipeline:
         )
 
     def save_to_supabase(self, extraction: ToolCatalogExtraction):
-        print(f"[Stage 3] Preparing {len(extraction.tools)} tools for Supabase...")
-        payload = [
-            {
-                "brand": tool.brand,
-                "catalog_number": tool.catalog_number,
-                "insert_shape": tool.insert_shape,
-                "grade": tool.grade,
-                "workpiece_material_group": tool.workpiece_material_group,
-                "vc_m_min": tool.recommended_params.vc_m_min,
-                "fn_mm_rev": tool.recommended_params.fn_mm_rev,
-                "ap_mm": tool.recommended_params.ap_mm,
-                "modifiers": tool.modifiers,
-            }
-            for tool in extraction.tools
-        ]
-
-        if not payload:
-            print("No valid tool entries generated.")
-            return
-
-        try:
-            response = self.supabase.table("cutting_tools").upsert(
-                payload,
-                on_conflict="brand,catalog_number,workpiece_material_group"
-            ).execute()
-
-            if isinstance(response.data, list):
-                print(f"✅ Success! Confirmed rows written to database: {len(response.data)}")
-            else:
-                print(f"❌ Unexpected response format: {str(response.data)[:300]}")
-        except Exception as e:
-            print(f"❌ Database Error: {str(e)}")
+        print(f"[Stage 3] Saving {len(extraction.tools)} tools to Supabase...")
+        upsert_tools(self.supabase, extraction.tools)
 
     def run_pipeline(self, pdf_path: str, max_chunk_chars: int = 6000):
         pages = self.extract_pages_from_pdf(pdf_path)
@@ -177,7 +98,7 @@ class ToolIngestionPipeline:
                 print(f"⚠️ Chunk {idx + 1} skipped: {str(e)}")
 
 # =====================================================================
-# 4. EXECUTION
+# EXECUTION
 # =====================================================================
 if __name__ == "__main__":
     import sys
