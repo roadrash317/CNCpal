@@ -3,3 +3,4 @@ llama-cloud
 openai
 pydantic
 supabase
+python-dotenv

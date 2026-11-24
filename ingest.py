@@ -7,18 +7,33 @@ from openai import OpenAI
 from pydantic import BaseModel, Field
 from supabase import create_client, Client
 
-# Clear any lingering system environment variables
-os.environ.pop("SUPABASE_URL", None)
-os.environ.pop("SUPABASE_KEY", None)
-os.environ.pop("LLAMA_CLOUD_API_KEY", None)
+from dotenv import load_dotenv
 
 # =====================================================================
-# 1. CONFIGURATION (Paste your exact keys inside the quotes)
+# 1. CONFIGURATION (loaded from environment variables / a local .env file)
 # =====================================================================
-OPENAI_KEY = os.environ.get("OPENAI_KEY", "")
-LLAMA_KEY    = "llx-6SAo9OrCogSq1DGMWXNE69jAyrNZrCtjPU1sv3ELjTvj2dhl"
-SUPABASE_URL = "https://supabase.co"
-SUPABASE_KEY = "sb_secret_k_d62JLkn0IVE5lhzrDNNw_XkHF0DVR"
+# Copy .env.example to .env and fill in your values. Never commit .env.
+load_dotenv()
+
+
+def require_env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise SystemExit(f"Missing required environment variable: {name} (see .env.example)")
+    return value
+
+
+OPENAI_KEY = require_env("OPENAI_API_KEY")
+LLAMA_KEY = require_env("LLAMA_CLOUD_API_KEY")
+SUPABASE_URL = require_env("SUPABASE_URL").rstrip("/")
+SUPABASE_KEY = require_env("SUPABASE_KEY")
+
+# Supabase project URLs look like https://<project-ref>.supabase.co
+if not SUPABASE_URL.startswith("https://") or SUPABASE_URL in ("https://supabase.co", "https://www.supabase.co"):
+    raise SystemExit(
+        "SUPABASE_URL must be your project's URL, e.g. https://abcdefghijklmnop.supabase.co "
+        "(Supabase dashboard -> Project Settings -> API)."
+    )
 
 # =====================================================================
 # 2. DATA SCHEMAS
@@ -110,7 +125,7 @@ class ToolIngestionPipeline:
         try:
             response = self.supabase.table("cutting_tools").upsert(
                 payload,
-                on_conflict="brand, catalog_number, workpiece_material_group"
+                on_conflict="brand,catalog_number,workpiece_material_group"
             ).execute()
 
             if isinstance(response.data, list):
