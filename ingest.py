@@ -66,9 +66,15 @@ class ToolIngestionPipeline:
         self.supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
     def extract_pages_from_pdf(self, file_path: str) -> List[str]:
-        """Extract each page locally with PyMuPDF: tables as markdown, then the page text."""
-        print(f"\n[Stage 1] Extracting text from '{file_path}' with PyMuPDF...")
+        """Extract each page locally with PyMuPDF: tables as markdown, then the page text.
+
+        Text only, by design: embedded images are never extracted, OCR'd or sent anywhere.
+        Pages whose content is only images (e.g. a scanned or pictured speeds/feeds chart)
+        are skipped and listed at the end.
+        """
+        print(f"\n[Stage 1] Extracting text from '{file_path}' with PyMuPDF (text only)...")
         pages: List[str] = []
+        image_only_pages: List[int] = []
         with pymupdf.open(file_path) as doc:
             for page in doc:
                 parts = [f"## Page {page.number + 1}"]
@@ -85,7 +91,11 @@ class ToolIngestionPipeline:
                     parts.append(text)
                 if len(parts) > 1:
                     pages.append("\n\n".join(parts))
-        print(f"   Extracted {len(pages)} page(s) with content.")
+                elif page.get_images():
+                    image_only_pages.append(page.number + 1)
+        print(f"   Extracted {len(pages)} page(s) with text.")
+        if image_only_pages:
+            print(f"   Skipped image-only page(s) (no text to extract): {image_only_pages}")
         return pages
 
     def parse_with_llm(self, structured_text: str) -> ToolCatalogExtraction:
