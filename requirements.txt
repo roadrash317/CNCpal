@@ -1,5 +1,5 @@
 instructor
-llama-cloud
+pymupdf
 openai
 pydantic
 supabase

@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import instructor
-from llama_cloud import LlamaCloud
+import pymupdf  # PyMuPDF (a.k.a. fitz) - free, local PDF text/table extraction
 from openai import OpenAI
 from pydantic import BaseModel, Field
 from supabase import create_client, Client
@@ -24,7 +24,6 @@ def require_env(name: str) -> str:
 
 
 OPENAI_KEY = require_env("OPENAI_API_KEY")
-LLAMA_KEY = require_env("LLAMA_CLOUD_API_KEY")
 SUPABASE_URL = require_env("SUPABASE_URL").rstrip("/")
 SUPABASE_KEY = require_env("SUPABASE_KEY")
 
@@ -65,24 +64,29 @@ class ToolIngestionPipeline:
     def __init__(self):
         self.openai_client = instructor.from_openai(OpenAI(api_key=OPENAI_KEY))
         self.supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
-        self.parser = LlamaCloud(api_key=LLAMA_KEY)
 
-    def extract_layout_from_pdf(self, file_path: str) -> str:
-        print(f"\n[Stage 1] Uploading '{file_path}' to LlamaCloud...")
-        uploaded_file = self.parser.files.create(file=Path(file_path), purpose="parse")
-        
-        result = self.parser.parsing.parse(
-            file_id=uploaded_file.id,
-            tier="agentic",
-            version="latest",
-            expand=["markdown"]
-        )
-        
-        parsed_pages = [
-            page.markdown for page in result.markdown.pages 
-            if hasattr(page, 'markdown') and page.markdown
-        ]
-        return "\n\n".join(parsed_pages)
+    def extract_pages_from_pdf(self, file_path: str) -> List[str]:
+        """Extract each page locally with PyMuPDF: tables as markdown, then the page text."""
+        print(f"\n[Stage 1] Extracting text from '{file_path}' with PyMuPDF...")
+        pages: List[str] = []
+        with pymupdf.open(file_path) as doc:
+            for page in doc:
+                parts = [f"## Page {page.number + 1}"]
+                try:
+                    for table in page.find_tables().tables:
+                        md = table.to_markdown()
+                        if md.strip():
+                            parts.append(md)
+                except Exception as e:
+                    print(f"   (table detection failed on page {page.number + 1}: {e})")
+                # sort=True orders text blocks top-to-bottom, left-to-right
+                text = page.get_text("text", sort=True)
+                if text.strip():
+                    parts.append(text)
+                if len(parts) > 1:
+                    pages.append("\n\n".join(parts))
+        print(f"   Extracted {len(pages)} page(s) with content.")
+        return pages
 
     def parse_with_llm(self, structured_text: str) -> ToolCatalogExtraction:
         return self.openai_client.chat.completions.create(
@@ -135,29 +139,25 @@ class ToolIngestionPipeline:
         except Exception as e:
             print(f"❌ Database Error: {str(e)}")
 
-    def run_pipeline(self, pdf_path: str):
-        markdown_text = self.extract_layout_from_pdf(pdf_path)
-        if not markdown_text.strip():
-            print("Aborted: No text extracted from the PDF.")
+    def run_pipeline(self, pdf_path: str, max_chunk_chars: int = 6000):
+        pages = self.extract_pages_from_pdf(pdf_path)
+        if not pages:
+            print("Aborted: No text extracted from the PDF (it may be scanned images and need OCR).")
             return
 
-        print("[Stage 2] Splitting text into layout-safe chunks...")
-        raw_chunks = markdown_text.split("\n\n")
-        chunks = []
-        current_chunk = ""
-
-        for item in raw_chunks:
-            if len(current_chunk) + len(item) < 5000:
-                current_chunk += "\n\n" + item
-            else:
-                chunks.append(current_chunk.strip())
-                current_chunk = item
-        if current_chunk:
-            chunks.append(current_chunk.strip())
+        # Group whole pages into chunks so a table is never split across LLM calls.
+        print("[Stage 2] Grouping pages into chunks...")
+        chunks: List[str] = []
+        current = ""
+        for page_text in pages:
+            if current and len(current) + len(page_text) > max_chunk_chars:
+                chunks.append(current)
+                current = ""
+            current = f"{current}\n\n{page_text}" if current else page_text
+        if current:
+            chunks.append(current)
 
         for idx, chunk in enumerate(chunks):
-            if not chunk.strip():
-                continue
             print(f"--> Processing chunk {idx + 1} of {len(chunks)}...")
             try:
                 structured_data = self.parse_with_llm(chunk)
