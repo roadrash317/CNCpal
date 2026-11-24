@@ -1,0 +1,3 @@
+# Supabase project config used by the Supabase CLI and GitHub integration.
+# Settings left out here use Supabase's defaults; run `supabase init` locally for the full template.
+project_id = "cncpal"
