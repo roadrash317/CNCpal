@@ -1,4 +1,8 @@
-"""Extract cutting tool speeds/feeds from a text-based PDF catalog into Supabase."""
+"""Extract cutting tool speeds/feeds from a text-based PDF catalog into Supabase using GPT-4o.
+
+For Sandvik Coromant catalogs use load_sandvik.py instead: it reads the tables directly,
+without an LLM, so it is free and does not guess values.
+"""
 import os
 from typing import List
 
@@ -6,7 +10,8 @@ import instructor
 import pymupdf  # PyMuPDF (a.k.a. fitz) - free, local PDF text/table extraction
 from openai import OpenAI
 
-from cncpal_common import ToolCatalogExtraction, get_supabase, require_env, upsert_tools
+from cncpal_common import (CUTTING_DATA_KEY, ToolCatalogExtraction, get_supabase, require_env,
+                           tool_to_cutting_row, upsert_rows)
 
 # =====================================================================
 # INGESTION ENGINE
@@ -68,9 +73,11 @@ class ToolIngestionPipeline:
 
     def save_to_supabase(self, extraction: ToolCatalogExtraction):
         print(f"[Stage 3] Saving {len(extraction.tools)} tools to Supabase...")
-        upsert_tools(self.supabase, extraction.tools)
+        rows = [tool_to_cutting_row(t, source=self.source) for t in extraction.tools]
+        upsert_rows(self.supabase, "cutting_data", rows, CUTTING_DATA_KEY)
 
     def run_pipeline(self, pdf_path: str, max_chunk_chars: int = 6000):
+        self.source = os.path.basename(pdf_path)
         pages = self.extract_pages_from_pdf(pdf_path)
         if not pages:
             print("Aborted: No text extracted from the PDF (it may be scanned images and need OCR).")

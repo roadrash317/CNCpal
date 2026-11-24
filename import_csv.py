@@ -1,5 +1,7 @@
 """Load hand-entered speeds/feeds (e.g. from Widia's online tool) from a CSV into Supabase.
 
+Each row becomes a cutting_data row tied to that specific insert (catalog_number).
+
 Usage: python import_csv.py path/to/tools.csv [--dry-run]
 
 Start from templates/cutting_tools_template.csv. Required columns:
@@ -15,7 +17,8 @@ import csv
 import sys
 from typing import Any, Dict, List, Optional
 
-from cncpal_common import CuttingParameters, CuttingToolSpec, get_supabase, upsert_tools
+from cncpal_common import (CUTTING_DATA_KEY, CuttingParameters, CuttingToolSpec, get_supabase,
+                           tool_to_cutting_row, upsert_rows)
 
 REQUIRED = ["brand", "catalog_number", "insert_shape", "grade", "workpiece_material_group", "vc", "fn"]
 CORE = set(REQUIRED) | {"vc_unit", "fn_unit", "ap", "ap_unit"}
@@ -97,4 +100,5 @@ if __name__ == "__main__":
             print(f"  {t.brand} {t.catalog_number} | {t.workpiece_material_group} | "
                   f"Vc {p.vc_m_min} m/min, fn {p.fn_mm_rev} mm/rev, ap {p.ap_mm} mm | {t.modifiers}")
     elif tools:
-        upsert_tools(get_supabase(), tools)
+        rows = [tool_to_cutting_row(t, source=f"CSV: {args[0]}") for t in tools]
+        upsert_rows(get_supabase(), "cutting_data", rows, CUTTING_DATA_KEY)

@@ -9,8 +9,13 @@ from supabase import Client, create_client
 # Copy .env.example to .env and fill in your values. Never commit .env.
 load_dotenv()
 
-TABLE = "cutting_tools"
-CONFLICT_COLUMNS = "brand,catalog_number,workpiece_material_group"
+# Unique keys of each table (must match the constraints in supabase/migrations)
+INSERTS_KEY = ["brand", "iso_code", "grade", "iso_group"]
+CUTTING_DATA_KEY = ["brand", "grade", "catalog_number", "material_code", "cmc_no", "application"]
+
+# Sanity limits, mirrored by CHECK constraints in the database. Rows outside them are rejected.
+MAX_VC_M_MIN = 3500
+MAX_FN_MM_REV = 3
 
 
 def require_env(name: str) -> str:
@@ -60,38 +65,73 @@ class ToolCatalogExtraction(BaseModel):
 # =====================================================================
 # DATABASE WRITES
 # =====================================================================
-def tool_to_row(tool: CuttingToolSpec) -> Dict[str, Any]:
+VC_COLS = ["vc_at_fn_min_m_min", "vc_at_fn_mid_m_min", "vc_at_fn_max_m_min"]
+FN_COLS = ["fn_min_mm_rev", "fn_mid_mm_rev", "fn_max_mm_rev"]
+
+
+def check_cutting_row(row: Dict[str, Any]) -> Optional[str]:
+    """Return a reason if a cutting_data row is implausible, else None."""
+    vcs = [row.get(c) for c in VC_COLS if row.get(c) is not None]
+    fns = [row.get(c) for c in FN_COLS if row.get(c) is not None]
+    if not vcs:
+        return "no cutting speed"
+    if any(not (0 < v <= MAX_VC_M_MIN) for v in vcs):
+        return f"cutting speed outside 0-{MAX_VC_M_MIN} m/min: {vcs}"
+    if any(not (0 < f <= MAX_FN_MM_REV) for f in fns):
+        return f"feed outside 0-{MAX_FN_MM_REV} mm/rev: {fns}"
+    if not row.get("grade"):
+        return "no grade"
+    return None
+
+
+def tool_to_cutting_row(tool: CuttingToolSpec, source: str = "") -> Dict[str, Any]:
+    """One speed/feed for one specific insert (PDF-via-GPT or CSV import) -> a cutting_data row."""
+    group = tool.workpiece_material_group.strip()
+    iso = group[:1].upper() if group[:1].upper() in "PMKNSH" and (len(group) == 1 or not group[1].isalpha()) else ""
     return {
         "brand": tool.brand,
-        "catalog_number": tool.catalog_number,
-        "insert_shape": tool.insert_shape,
         "grade": tool.grade,
-        "workpiece_material_group": tool.workpiece_material_group,
-        "vc_m_min": tool.recommended_params.vc_m_min,
-        "fn_mm_rev": tool.recommended_params.fn_mm_rev,
+        "catalog_number": tool.catalog_number,
+        "iso_group": iso,
+        "material_code": "",
+        "cmc_no": "",
+        "material": group,
+        "application": "",
+        "fn_mid_mm_rev": tool.recommended_params.fn_mm_rev,
+        "vc_at_fn_mid_m_min": tool.recommended_params.vc_m_min,
         "ap_mm": tool.recommended_params.ap_mm,
-        "modifiers": tool.modifiers,
+        "modifiers": tool.modifiers | ({"insert_shape": tool.insert_shape} if tool.insert_shape else {}),
+        "source": source,
     }
 
 
-def upsert_tools(supabase: Client, tools: List[CuttingToolSpec]) -> int:
-    """Insert or update tools; returns the number of rows written (0 on error)."""
-    # Postgres rejects an upsert that hits the same key twice in one statement, so keep the last one.
-    rows = {}
-    for tool in tools:
-        row = tool_to_row(tool)
-        rows[(row["brand"], row["catalog_number"], row["workpiece_material_group"])] = row
-    payload = list(rows.values())
-    if not payload:
-        print("No valid tool entries to save.")
-        return 0
-    try:
-        response = supabase.table(TABLE).upsert(payload, on_conflict=CONFLICT_COLUMNS).execute()
-    except Exception as e:
-        print(f"❌ Database Error: {e}")
-        return 0
-    if isinstance(response.data, list):
-        print(f"✅ Rows written to database: {len(response.data)}")
-        return len(response.data)
-    print(f"❌ Unexpected response format: {str(response.data)[:300]}")
-    return 0
+def upsert_rows(supabase: Client, table: str, rows: List[Dict[str, Any]], key: List[str],
+                batch_size: int = 500) -> int:
+    """Insert or update rows in batches; returns the number of rows written.
+
+    Postgres rejects an upsert that hits the same key twice in one statement, so duplicates
+    (e.g. an insert printed on two catalog pages) are collapsed, keeping the first one.
+    """
+    unique: Dict[tuple, Dict[str, Any]] = {}
+    for row in rows:
+        unique.setdefault(tuple(row.get(k) or "" for k in key), row)
+    payload = list(unique.values())
+    if table == "cutting_data":
+        kept = []
+        for row in payload:
+            reason = check_cutting_row(row)
+            if reason:
+                print(f"  rejected {row.get('grade')} / {row.get('material') or row.get('catalog_number')}: {reason}")
+            else:
+                kept.append(row)
+        payload = kept
+    written = 0
+    for i in range(0, len(payload), batch_size):
+        batch = payload[i:i + batch_size]
+        try:
+            response = supabase.table(table).upsert(batch, on_conflict=",".join(key)).execute()
+            written += len(response.data or [])
+        except Exception as e:
+            print(f"❌ Database error on {table} rows {i}-{i + len(batch) - 1}: {e}")
+    print(f"✅ {table}: {written} of {len(payload)} rows written")
+    return written
