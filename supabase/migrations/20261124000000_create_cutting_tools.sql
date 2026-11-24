@@ -1,4 +1,4 @@
--- Run once in the Supabase SQL editor before running ingest.py.
+-- Creates the cutting_tools table used by ingest.py. Applied by the Supabase GitHub integration.
 create table if not exists public.cutting_tools (
     id                        bigint generated always as identity primary key,
     brand                     text   not null,
