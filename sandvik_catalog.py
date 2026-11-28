@@ -59,7 +59,7 @@ def _nearest(x: float, columns: List[Tuple[float, str]], tol: float) -> Optional
 def _page_title(lines) -> str:
     """Section name printed at the top of the page, e.g. 'GENERAL TURNING'."""
     for y, ws in lines[:4]:
-        text = " ".join(w[4] for w in ws if len(w[4]) > 1 and w[4] not in ("Inserts", "Cutting", "data", "Tools", "Holders"))
+        text = " ".join(w[4] for w in ws if len(w[4]) > 1 and w[4] not in ("Inserts", "Cutting", "data", "Tools", "tools", "Holders"))
         if text.isupper() and len(text) > 3:
             return text
     return ""
@@ -97,7 +97,7 @@ def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
     family = ""
     for y, ws in lines[:8]:
         t = " ".join(w[4] for w in ws).replace("®", "")
-        if " insert" in t and len(t) < 80 and not t.startswith("Inserts"):
+        if (" insert" in t or " tool for " in t) and len(t) < 90 and not t.startswith(("Inserts", "Cutting")):
             family = t.strip()
             break
 
@@ -214,6 +214,22 @@ def _range(text: str) -> List[float]:
 NOMINAL_RANGE_RE = re.compile(r"^\((\d+)-(\d+)\)\d?\)?$")   # "(2500-250)1)" after a nominal speed
 
 
+def _join_split_ranges(ws: List[Word]) -> List[Word]:
+    """Some pages split '(1900-190)' into '(1900', '-', '190)'; join them back into one word."""
+    out: List[Word] = []
+    k = 0
+    while k < len(ws):
+        if (k + 2 < len(ws) and re.fullmatch(r"\(\d+", ws[k][4]) and ws[k + 1][4] == "-"
+                and re.fullmatch(r"\d+\)\d?\)?", ws[k + 2][4])):
+            a, c = ws[k], ws[k + 2]
+            out.append((a[0], a[1], c[2], c[3], f"{a[4]}-{c[4]}"))
+            k += 3
+        else:
+            out.append(ws[k])
+            k += 1
+    return out
+
+
 def _value_cells(ws: List[Word], min_x: float) -> List[Tuple[float, str, object]]:
     """Speed cells on a row, left to right: (x centre, kind, value).
 
@@ -224,9 +240,8 @@ def _value_cells(ws: List[Word], min_x: float) -> List[Tuple[float, str, object]
     """
     cells: List[Tuple[float, str, object]] = []
     pending: List[Word] = []          # number words before a "(hi-lo)" token, e.g. "2", "000"
+    ws = _join_split_ranges([w for w in ws if w[0] >= min_x])
     for w in ws:
-        if w[0] < min_x:
-            continue
         t = w[4]
         m = NOMINAL_RANGE_RE.match(t)
         if m and pending:
@@ -443,7 +458,11 @@ def parse_catalog(path: str, source: str) -> Tuple[List[Dict], List[Dict], List[
             text = page.get_text()
             if "★" in text or "✩" in text:
                 inserts += parse_insert_page(page, source)
-            if not is_metric_cutting_page(text):
+            # Right-hand pages of a spread repeat only "Cutting data <APPLICATION>" in the header,
+            # not "metric values"; treat them as metric when they follow a metric page directly.
+            continues_metric = (prev is not None and prev[1]["page"] == page.number and "Cutting data" in text
+                                and "inch values" not in text and "metric values" not in text)
+            if not (is_metric_cutting_page(text) or continues_metric):
                 continue
             meta = {"application": _page_title(_lines(page)), "source": source, "page": page.number + 1}
             sections = _parse_cutting_sections(page)
@@ -458,7 +477,9 @@ def parse_catalog(path: str, source: str) -> Tuple[List[Dict], List[Dict], List[
                 warnings.append(f"page {page.number + 1}: cutting-speed table in an unrecognised layout; skipped")
                 continue
             psecs = prev[0]
-            if len(sections) != len(psecs) or any(len(a["rows"]) != len(b["rows"]) for a, b in zip(sections, psecs)):
+            # Tables pair up in order; the continuation page may stop early (e.g. no H columns),
+            # but every paired table must have exactly the same number of material rows.
+            if len(sections) > len(psecs) or any(len(a["rows"]) != len(b["rows"]) for a, b in zip(sections, psecs)):
                 warnings.append(f"page {page.number + 1}: rows don't line up with page {prev[1]['page']}; skipped")
                 continue
             for a, b in zip(sections, psecs):
