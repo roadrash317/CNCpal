@@ -20,7 +20,7 @@ The database rejects cutting speeds outside 0–3500 m/min and feeds outside 0�
 ## Materials across brands
 Each brand groups workpiece materials its own way (Sandvik MC/CMC codes, Kennametal P0–H4 groups, Seco SMG groups), and they don't always agree on the ISO letter (e.g. ferritic stainless is M for Sandvik and P for Kennametal). All three catalogs list materials by German Werkstoffnummer (W.-Nr.), which is the common key:
 - `materials`: one row per W.-Nr. with its names in other standards (DIN/EN, AISI/SAE, UNS, JIS, BS, SS, AFNOR, UNI, UNE); `search_text` finds it by any of them (`4140`, `42crmo4`, `scm440`).
-- `material_codes`: each brand's code(s) for the material; `material_groups`: brand group descriptions.
+- `material_codes`: each brand's code(s) for the material; `brand_material_groups`: brand group descriptions.
 - `material_cutting_data` (view): every brand's speeds and feeds for a real material.
 
 ```bash
