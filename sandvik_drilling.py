@@ -535,7 +535,8 @@ def parse_coromant_u(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[
                         "dc_min_mm": dlo, "dc_max_mm": dhi,
                         "fn_min_mm_rev": fmin, "fn_mid_mm_rev": None, "fn_max_mm_rev": fmax,
                         "vc_at_fn_min_m_min": speed[0], "vc_at_fn_mid_m_min": speed[1], "vc_at_fn_max_m_min": speed[2],
-                        "modifiers": {"geometry": geometry, "insert_position": position, "choice": choice,
+                        "modifiers": {"geometry": geometry, "geometries": [geometry.lstrip("T")],
+                                      "insert_position": position, "choice": choice,
                                       "note": "speed: recommended start with its min-max range; feed: min-max range"},
                         "source": source, "page": page.number + 1,
                     })
@@ -605,7 +606,7 @@ def parse_trepanning(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[
                 "dc_min_mm": dlo, "dc_max_mm": dhi,
                 "fn_min_mm_rev": fmin, "fn_mid_mm_rev": None, "fn_max_mm_rev": fmax,
                 "vc_at_fn_min_m_min": vmin, "vc_at_fn_mid_m_min": None, "vc_at_fn_max_m_min": vmax,
-                "modifiers": {"geometry": geometry, "note": "speed and feed are min-max ranges"},
+                "modifiers": {"geometry": geometry, "geometries": [geometry], "note": "speed and feed are min-max ranges"},
                 "source": source, "page": page.number + 1,
             })
     return out, []
