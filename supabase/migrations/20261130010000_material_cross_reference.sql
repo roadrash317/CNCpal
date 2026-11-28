@@ -37,7 +37,8 @@ create table public.material_codes (
 create index material_codes_lookup_idx on public.material_codes (brand, scheme, code);
 
 -- Descriptions of brand material groups (Kennametal P0-H4, Seco SMG) as printed.
-create table public.material_groups (
+-- (named brand_material_groups: the database already has an unrelated, empty material_groups table)
+create table public.brand_material_groups (
     brand        text not null,
     scheme       text not null,
     code         text not null,
@@ -79,4 +80,4 @@ join public.cutting_data c
 
 alter table public.materials enable row level security;
 alter table public.material_codes enable row level security;
-alter table public.material_groups enable row level security;
+alter table public.brand_material_groups enable row level security;

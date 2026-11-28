@@ -1,4 +1,4 @@
-"""Load the cross-brand material cross-reference (materials, material_codes, material_groups).
+"""Load the cross-brand material cross-reference (materials, material_codes, brand_material_groups).
 
 Usage:
   python load_materials.py --sandvik catalog.pdf --kennametal catalog.pdf --seco catalog.pdf [--dry-run]
@@ -77,7 +77,7 @@ def main() -> None:
     upsert_rows(db, "materials", materials, ["wnr"])
     upsert_rows(db, "material_codes", codes, ["brand", "scheme", "code", "wnr"])
     if groups:
-        upsert_rows(db, "material_groups", groups, ["brand", "scheme", "code"])
+        upsert_rows(db, "brand_material_groups", groups, ["brand", "scheme", "code"])
 
 
 if __name__ == "__main__":
