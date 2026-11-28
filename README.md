@@ -13,6 +13,8 @@ Cutting tool speeds and feeds, stored in Supabase.
 - `insert_cutting_data` (view): speeds and feeds for each insert, joining the two on brand, grade, ISO group and application. For drill inserts it also matches the drill diameter (`inserts.dc_min_mm`/`dc_max_mm`: the exact DC of a CoroDrill 870 tip, or the diameters whose drill bodies take that insert size) and the insert geometry/variant (`modifiers.geometries` vs the insert's chipbreaker).
 - `cutting_tools_legacy_20261124`: the old GPT-extracted rows. Many values are wrong; don't use them.
 
+Data is stored in metric. The `insert_cutting_data` view also has imperial columns calculated from it: `vc_*_sfm` (SFM), `feed_*_in` (in/rev for `fn`, inches of chip thickness for milling `hex`, in/tooth for `fz`), `ap_in`, `corner_radius_in` and drill diameters in inches.
+
 The database rejects cutting speeds outside 0–3500 m/min and feeds outside 0–3 mm/rev. The loaders also reject speeds that don't fall smoothly with feed (catalog misprints such as `385-315-20`) and leave out any table they can't map to grade columns or ISO groups exactly, with a warning, rather than guess.
 
 ## Setup
