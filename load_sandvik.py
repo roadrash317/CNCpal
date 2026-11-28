@@ -1,5 +1,8 @@
 """Load a Sandvik Coromant ordering catalog (PDF) into the inserts and cutting_data tables.
 
+Reads insert availability, turning/milling cutting-speed tables (sandvik_catalog.py) and drilling
+tables for CoroDrill 870, 880 and DS20 (sandvik_drilling.py).
+
 Usage: python load_sandvik.py path/to/catalog.pdf "Catalog name and edition" [--dry-run]
 
 No LLM and no API cost: tables are read directly from the PDF text (see sandvik_catalog.py).
@@ -10,6 +13,7 @@ import sys
 
 from cncpal_common import CUTTING_DATA_KEY, INSERTS_KEY, check_cutting_row, get_supabase, upsert_rows
 from sandvik_catalog import parse_catalog
+from sandvik_drilling import parse_drilling
 
 
 def main() -> None:
@@ -19,6 +23,9 @@ def main() -> None:
     path, source = args
     print(f"Reading {path} ...")
     inserts, cutting, warnings = parse_catalog(path, source)
+    drilling, drill_warnings = parse_drilling(path, source)
+    cutting += drilling
+    warnings += drill_warnings
     for w in warnings:
         print(f"⚠️ {w}")
     bad = [r for r in cutting if check_cutting_row(r)]
@@ -27,6 +34,9 @@ def main() -> None:
     print(f"Found {len(cutting)} cutting data rows on pages {sorted({r['page'] for r in cutting})}; "
           f"{len(bad)} fail the sanity limits")
     print("Cutting data by application:", dict(collections.Counter(r["application"] for r in cutting)))
+    tools = collections.Counter(r.get("tool_family") for r in cutting if r.get("tool_family"))
+    if tools:
+        print("Drilling rows by tool family:", dict(tools))
     missing = sorted({r["grade"] for r in inserts} - {r["grade"] for r in cutting})
     if missing:
         print(f"Grades sold on inserts but with no cutting data in this catalog: {', '.join(missing)}")
