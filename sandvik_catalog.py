@@ -18,25 +18,92 @@ import pymupdf
 
 BRAND = "Sandvik Coromant"
 
-ISO_GROUPS = set("PMKNSH")
+ISO_GROUPS = set("PMKNSHO")
 # Insert grade as printed in insert-table headers, e.g. 4325, H13A, S05F, CB7015, CD10, GC1125
 GRADE_RE = re.compile(r"^(?:GC|CT|CB|CC|CD)?\d{2,4}[A-Z]?$|^H1\dA$|^S05F$|^H10F?$|^[A-Z]{1,2}\d{2,4}[A-Z]?$")
 # ISO turning insert code: CNMG 12 04 08-WM, DCMT 11 T3 04-PF, VBMT 16 04 04-MM, RCMX 32 09 M0
 ISO_CODE_RE = re.compile(r"^([A-Z]{4}) (\d{2}) ([0-9T]\d|\d[0-9T]) (\w{2}(?:[-\w]*)?)$")
 TRIPLE_RE = re.compile(r"^\d*\.?\d+-\d*\.?\d+-\d*\.?\d+$")
-MC_RE = re.compile(r"^[PMKNSH]\d+\.\d+\.[A-Z]\.[A-Z]{2}$")
+# MC material code, e.g. P1.1.Z.AN. Some tables misprint it without the third dot ("M1.0C.PH").
+MC_RE = re.compile(r"^[PMKNSHO]\d+\.\d+\.?[A-Z]\.[A-Z]{2}$")
+
+
+def _normalize_mc(code: str) -> str:
+    return re.sub(r"^([A-Z]\d+\.\d+)([A-Z]\.)", r"\1.\2", code)
 CMC_RE = re.compile(r"^\d{2}\.\d{1,3}$")
 STARS = {"★": "recommended", "✩": "complementary"}
+STAR_CHARS = set(STARS) | {"●", "○"}
 
 Word = Tuple[float, float, float, float, str]  # x0, y0, x1, y1, text
+
+
+DASHES = {"\uf02d": "-", "\u2013": "-", "\u2212": "-", "\u2010": "-", "\u2011": "-",
+          # Symbol-font private-use characters used in some tables
+          "\uf061": "α", "\uf062": "β", "\uf067": "γ", "\uf064": "δ", "\uf06d": "μ", "\uf02b": "+",
+          "\uf0b0": "°", "\uf0b1": "±", "\uf0a3": "≤", "\uf0b3": "≥", "\uf03c": "<", "\uf03e": ">"}
+
+
+def _words(page: pymupdf.Page) -> List[Word]:
+    """Words built from character boxes.
+
+    PyMuPDF's own word list silently drops the Symbol-font minus (U+F02D) used in some tables,
+    turning "375-340-280" into "375340280". Building words from the characters keeps it; en
+    dashes and minus signs become "-", and ranges spaced out as "0.1 - 0.15 - 0.2" are rejoined.
+    """
+    words: List[Word] = []
+    for b in page.get_text("rawdict")["blocks"]:
+        for l in b.get("lines", []):
+            cur: List = []
+            def flush():
+                if cur:
+                    t = "".join(c for c, _ in cur).strip()
+                    if t:
+                        x0 = cur[0][1][0]; x1 = cur[-1][1][2]
+                        y0 = min(bb[1] for _, bb in cur); y1 = max(bb[3] for _, bb in cur)
+                        words.append((x0, y0, x1, y1, t))
+                cur.clear()
+            for sp in l["spans"]:
+                for ch in sp["chars"]:
+                    c = DASHES.get(ch["c"], ch["c"])
+                    if c.isspace() or c == "\u200b":
+                        flush(); continue
+                    if c in STAR_CHARS:      # each availability mark is its own word, even when they touch
+                        flush(); cur.append((c, ch["bbox"])); flush(); continue
+                    if cur and ch["bbox"][0] - cur[-1][1][2] > 1.2:
+                        flush()
+                    cur.append((c, ch["bbox"]))
+            flush()
+    return _join_spaced_ranges(sorted(words, key=lambda w: (round(w[1]), w[0])))
+
+
+_PARTIAL_RANGE = re.compile(r"^\d*\.?\d+(?:-(?:\d*\.?\d+)?)*$|^-$|^-\d*\.?\d+(?:-\d*\.?\d+)*$")
+
+
+def _join_spaced_ranges(words: List[Word]) -> List[Word]:
+    """Merge '0.1', '-', '0.15', '-', '0.2' (or '0.1-', '0.2-0.3') on one line into '0.1-0.15-0.2'."""
+    out: List[Word] = []
+    for w in words:
+        if out:
+            prev = out[-1]
+            joined = prev[4] + w[4]
+            same_line = abs(prev[1] - w[1]) < 2.5 and 0 <= w[0] - prev[2] < 4.5
+            dash_involved = prev[4].endswith("-") or w[4].startswith("-")
+            if same_line and dash_involved and _PARTIAL_RANGE.match(prev[4]) and _PARTIAL_RANGE.match(w[4]) \
+                    and re.fullmatch(r"\d*\.?\d+(?:-\d*\.?\d+)*-?", joined):
+                out[-1] = (prev[0], min(prev[1], w[1]), w[2], max(prev[3], w[3]), joined)
+                continue
+        out.append(w)
+    return out
 
 
 def _lines(page: pymupdf.Page, tol: float = 2.5) -> List[Tuple[float, List[Word]]]:
     """Group words into visual lines (by y), each sorted left to right."""
     width = page.rect.width
-    # Drop the A-H chapter tabs printed in the page margins; they land on random table rows.
-    words = sorted((w[:5] for w in page.get_text("words")
-                    if not (len(w[4]) == 1 and w[4] in "ABCDEFGH" and (w[0] < 25 or w[0] > width - 30))),
+    # Drop the chapter tabs (single letters A-Z) printed in the page margins; they land on random
+    # table rows.
+    words = sorted((w for w in _words(page)
+                    if not (len(w[4]) == 1 and w[4].isupper() and w[4].isalpha()
+                            and (w[0] < 25 or w[0] > width - 30))),
                    key=lambda w: (w[1], w[0]))
     lines: List[Tuple[float, List[Word]]] = []
     for w in words:
@@ -57,11 +124,15 @@ def _nearest(x: float, columns: List[Tuple[float, str]], tol: float) -> Optional
 
 
 def _page_title(lines) -> str:
-    """Section name printed at the top of the page, e.g. 'GENERAL TURNING'."""
-    for y, ws in lines[:4]:
-        text = " ".join(w[4] for w in ws if len(w[4]) > 1 and w[4] not in ("Inserts", "Cutting", "data", "Tools", "tools", "Holders"))
-        if text.isupper() and len(text) > 3:
-            return text
+    """Section name printed in the running header at the top of the page, e.g. 'GENERAL TURNING',
+    'PARTING AND GROOVING', 'MILLING'. Only the capitalised words of the header line are used,
+    so 'Face milling tools MILLING' gives 'MILLING'."""
+    for y, ws in lines[:3]:
+        if y > 25:
+            break
+        caps = [w[4] for w in ws if len(w[4]) > 1 and w[4].isupper() and w[4].isalpha()]
+        if caps and len(" ".join(caps)) > 3:
+            return " ".join(caps)
     return ""
 
 
@@ -109,11 +180,27 @@ def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
         band = [l for l in lines if max(prev_y + 1, y - 50) <= l[0] <= y + 1]
         grade_cols = sorted((_cx(w), w[4]) for _, bw in band for w in bw
                             if code_x < w[0] < ansi_x and GRADE_RE.match(w[4]) and not w[4].isalpha())
-        group_labels = sorted((_cx(w), w[4]) for _, bw in band for w in bw
-                              if w[4] in ISO_GROUPS and code_x < w[0] < ansi_x)
+        # ISO letters come from the one line that holds most of them; a lone "S" elsewhere in the
+        # header is a dimension (insert thickness), not ISO group S.
+        letter_lines = [[w for w in bw if w[4] in ISO_GROUPS and code_x < w[0] < ansi_x] for _, bw in band]
+        best = max(letter_lines, key=len, default=[])
+        if len(best) < 2:
+            # a table for one group has a header line holding just that letter
+            alone = [bw for _, bw in band if len(bw) == 1 and bw[0][4] in ISO_GROUPS and code_x < bw[0][0] < ansi_x]
+            best = alone[-1] if alone else []
+        label_words = sorted(best, key=_cx)
+        group_labels = [(_cx(w), w[4]) for w in label_words]
         if len(grade_cols) < 1:
             continue
-        col_group = _assign_groups(grade_cols, group_labels)
+        col_group = (_groups_from_cells(page, grade_cols, label_words)
+                     or _groups_from_rules(page, grade_cols, label_words))
+        if col_group is None and label_words:
+            # No coloured cells or group rules to go by. Estimating from label positions has put
+            # grades in the wrong group before, so leave the table out rather than guess.
+            GROUP_FALLBACKS.append((page.number + 1, family))
+            continue
+        if col_group is None:
+            col_group = [""] * len(grade_cols)     # table has no ISO letters at all
         first_grade_x = grade_cols[0][0] - 6
 
         end = headers[h + 1][0] if h + 1 < len(headers) else len(lines)
@@ -126,7 +213,10 @@ def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
             code = " ".join(w[4] for w in parts)
             if not (re.search(r"[A-Z]", code) and re.search(r"\d", code) and len(code.replace(" ", "")) >= 6):
                 continue
-            if " " in code and not ISO_CODE_RE.match(code):
+            # Multi-word codes: ISO turning codes ("CNMG 12 04 08-PM") and milling ordering codes
+            # ("R245-12 T3 E-AL", "328R13-130 00-GM"); every part must look like a code fragment.
+            if " " in code and not ISO_CODE_RE.match(code) and not all(
+                    re.fullmatch(r"[A-Z0-9][A-Z0-9./-]*", part) for part in code.split()):
                 continue
             ansi = " ".join(w[4] for w in bw if w[0] >= ansi_x - 6 and w[4] not in STARS)
             codes.append((by, code, ansi))
@@ -162,6 +252,75 @@ def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
     return rows
 
 
+def _groups_from_cells(page: pymupdf.Page, grade_cols, label_words: List[Word]) -> Optional[List[str]]:
+    """Each ISO letter sits in a coloured header cell spanning exactly its grade columns
+    (P cyan, M yellow, K red, N green, S orange, H grey). Use those cells as the boundaries."""
+    if not label_words:
+        return None
+    cells = []
+    for dr in _drawings(page):
+        r, fill = dr["rect"], dr.get("fill")
+        if not fill or r.height > 30 or r.width < 5 or fill in ((1.0, 1.0, 1.0), (0.0, 0.0, 0.0)):
+            continue
+        cells.append(r)
+    spans = []
+    for w in label_words:
+        x, y = _cx(w), (w[1] + w[3]) / 2
+        hits = [r for r in cells if r.x0 - 0.5 <= x <= r.x1 + 0.5 and r.y0 - 0.5 <= y <= r.y1 + 0.5]
+        if len(hits) != 1:
+            return None
+        spans.append((hits[0].x0, hits[0].x1, w[4]))
+    groups = []
+    for cx, _ in grade_cols:
+        g = [letter for x0, x1, letter in spans if x0 - 0.5 <= cx <= x1 + 0.5]
+        groups.append(g[0] if len(g) == 1 else "")
+    # Only trust the cells if they account for (nearly) every column.
+    return groups if sum(1 for g in groups if g) >= len(groups) - 1 else None
+
+
+GROUP_FALLBACKS: List[Tuple[int, str]] = []   # tables where ISO groups had to be estimated
+
+
+def _groups_from_rules(page: pymupdf.Page, grade_cols, label_words: List[Word]) -> Optional[List[str]]:
+    """Without coloured cells, groups are separated by thicker vertical rules (~0.8 pt, against
+    ~0.2 pt between single columns) that run from the ISO-letter row down through the table."""
+    if not label_words:
+        return None
+    label_y = sum((w[1] + w[3]) / 2 for w in label_words) / len(label_words)
+    xs = sorted({round((dr["rect"].x0 + dr["rect"].x1) / 2, 1) for dr in _drawings(page)
+                 if 0.5 <= dr["rect"].width <= 1.2 and dr["rect"].height > 12
+                 and dr["rect"].y0 <= label_y + 2 and dr["rect"].y1 > label_y + 10})
+    if not xs:
+        return None
+    # The table's outer edges sometimes have no thick rule: open-ended spans cover those.
+    edges = [float("-inf")] + xs + [float("inf")]
+    spans = list(zip(edges, edges[1:]))
+    label_span = {}
+    for w in label_words:
+        hit = [k for k, (a, b) in enumerate(spans) if a < _cx(w) < b]
+        if len(hit) != 1 or hit[0] in label_span:
+            return None
+        label_span[hit[0]] = w[4]
+    groups = []
+    for cx, _ in grade_cols:
+        hit = [k for k, (a, b) in enumerate(spans) if a < cx < b]
+        groups.append(label_span.get(hit[0], "") if len(hit) == 1 else "")
+    return groups if sum(1 for g in groups if g) >= len(groups) - 1 else None
+
+
+_DRAWINGS_CACHE: Dict[tuple, list] = {}
+
+
+def _drawings(page: pymupdf.Page) -> list:
+    # Keyed by file and page number (not id(page): ids are reused once a page object is freed,
+    # which handed one page another page's drawings).
+    key = (page.parent.name, page.number)
+    if key not in _DRAWINGS_CACHE:
+        _DRAWINGS_CACHE.clear()
+        _DRAWINGS_CACHE[key] = page.get_drawings()
+    return _DRAWINGS_CACHE[key]
+
+
 def _assign_groups(grade_cols, group_labels) -> List[str]:
     """Each ISO letter is centred over its run of grade columns; walk left to right."""
     groups = [""] * len(grade_cols)
@@ -189,8 +348,8 @@ def _corner_radius(iso_code: str) -> Optional[float]:
 def _normalize_grade(g: str) -> str:
     """Insert tables print bare numbers ('4325', '6190', '650'); cutting-data tables print the
     full name ('GC4325', 'CC6190', 'CC650'). Store the full name so the two tables join."""
-    if re.fullmatch(r"[1-4]\d{3}", g):
-        return f"GC{g}"          # coated carbide
+    if re.fullmatch(r"[1-4]\d{3}|[1-4]\d{2}", g):
+        return f"GC{g}"          # coated carbide (GC4325, GC235)
     if re.fullmatch(r"5\d{3}|5\d{2}", g):
         return f"CT{g}"          # cermet (CT5015, CT525)
     if re.fullmatch(r"6\d{3}|6\d{2}", g):
@@ -205,6 +364,41 @@ def _normalize_grade(g: str) -> str:
 # ---------------------------------------------------------------------------
 RANGE_RE = re.compile(r"^\d*\.?\d+(?:-\d*\.?\d+){1,2}$")   # 0.1-0.4-0.8 or 0.05-0.5
 FULL_GRADE_RE = re.compile(r"^(?:GC\d{4}|CT\d{3,4}|CC\d{3,4}|CB\d{2,4}|CD\d{2,4}|H1\dA|H10F?|S05F|N\d{2}\w?|GC\d{3}[A-Z]?)$")
+
+
+# Grade names as printed in cutting-data headers: GC4325, CT530, CB7015, CD10, H13A, H10F, S05F,
+# S30T, K20W, M30B, and bare numbers for GC grades ('1040').
+ANY_GRADE_RE = re.compile(r"^(?:(?:GC|CT|CB|CC|CD)\d{2,4}[A-Z]?|\d{3,4}|[A-Z]\d{2}[A-Z]{1,2}|H1\dA|H10F?|S05F)$")
+HEADER_FILLER = {"<<<<", ">>>>", "WEAR", "RESISTANCE", "TOUGHNESS", "Grades", "Grade", "and"}
+
+
+def _grade_header_words(ws: List[Word]) -> List[Word]:
+    """Grade names on a line, but only if the line is a grade header: every word is a grade
+    name (or banner filler) and at least one has a letter prefix or the line has several.
+    This keeps hardness/kc1 numbers on material rows from being read as grades."""
+    words = [w for w in ws if w[4] not in HEADER_FILLER]
+    if not words or MC_RE.match(words[0][4]) or CMC_RE.match(words[0][4]):
+        return []
+    if all(ANY_GRADE_RE.match(w[4]) for w in words):
+        if not any(re.search(r"[A-Z]", w[4]) for w in words) and len(words) < 3:
+            return []
+        return words
+    # Column labels ("cutting force Brinell") may sit to the left of the first grade name;
+    # from the first grade name rightwards every word must be a grade name.
+    first = next((k for k, w in enumerate(words) if ANY_GRADE_RE.match(w[4]) and re.search(r"[A-Z]", w[4])), None)
+    if first is None:
+        first = next((k for k, w in enumerate(words) if ANY_GRADE_RE.match(w[4])), None)
+    if first is None:
+        return []
+    # Left part must be column labels ("CMC", "force", "kc1"), not numbers or grade names.
+    if any(ANY_GRADE_RE.match(w[4]) or re.fullmatch(r"[\d.,]+", w[4]) for w in words[:first]):
+        return []
+    words = words[first:]
+    if not all(ANY_GRADE_RE.match(w[4]) for w in words):
+        return []
+    if not any(re.search(r"[A-Z]", w[4]) for w in words) and len(words) < 3:
+        return []
+    return words
 
 
 def _range(text: str) -> List[float]:
@@ -272,23 +466,22 @@ def _parse_cutting_sections(page: pymupdf.Page) -> List[Dict]:
     for y, ws in lines:
         texts = [w[4] for w in ws]
         starts_iso = len(texts) >= 2 and texts[0] == "ISO" and texts[1] in ISO_GROUPS
-        has_grades = any(FULL_GRADE_RE.match(t) for t in texts)
+        has_grades = bool(_grade_header_words(ws))
         # A continuation page (right-hand half of a spread) has no "ISO X" line; a new table starts at
         # its TOUGHNESS/WEAR banner or, if there is none, at its row of grade names.
         starts_cont = (("TOUGHNESS" in texts or "WEAR" in texts or has_grades)
                        and not starts_iso and (sec is None or sec["rows"]))
         if starts_iso or starts_cont:
             sec = {"group": texts[1] if starts_iso else "", "grades": [], "feeds": {}, "rows": [],
-                   "kc_x": None, "hb_x": None, "vc_x": None}
+                   "kc_x": None, "hb_x": None, "vc_x": None, "unmatched": 0}
             sections.append(sec)
             category = ""
             if starts_iso:
                 continue
         if sec is None:
             continue
-        for w in ws:
-            if FULL_GRADE_RE.match(w[4]):
-                sec["grades"].append((_cx(w), w[4]))
+        for w in _grade_header_words(ws):
+            sec["grades"].append((_cx(w), _normalize_grade(w[4])))
         if "N/mm2" in texts:
             sec["kc_x"] = next(_cx(w) for w in ws if w[4] == "N/mm2")
             sec["hb_x"] = next((_cx(w) for w in ws if w[4] == "HB"), None)
@@ -325,13 +518,19 @@ def _parse_cutting_sections(page: pymupdf.Page) -> List[Dict]:
             continue
         if has_code:
             last_was_category = False
-            mc = first if MC_RE.match(first) else ""
+            mc = _normalize_mc(first) if MC_RE.match(first) else ""
             cmc = next((w[4] for w in ws if CMC_RE.match(w[4]) and 60 < w[0] < 95), "")
             desc = " ".join(w[4] for w in ws if 90 < w[0] < ((sec["kc_x"] or 260) - 25))
             hb, hardness_note = _hardness(ws, sec["hb_x"])
-            # A heading like "Titanium alloys2) Rm3)" says the hardness column holds tensile strength.
-            if hb is not None and re.search(r"\bRm\d?\)?", category):
+            # A heading like "Titanium alloys2) Rm3)" says the hardness column holds tensile strength
+            # for the rest of the table (titanium is last in the S table).
+            if re.search(r"\bRm\d?\)?", category):
+                sec["rm_unit"] = True
+            if hb is not None and sec.get("rm_unit"):
                 hb, hardness_note = None, f"{hb:g} Rm (tensile strength, MPa)"
+            elif hb is not None and hb > 700:
+                # No unit given, and real Brinell values stop well below this; don't store it as HB.
+                hb, hardness_note = None, f"{hb:g} (unit not stated; above the Brinell range)"
             clean_cat = re.sub(r"\s*\bRm\d?\)|(?<=[a-z])\d\)", "", category).strip()
             material = f"{clean_cat}: {desc.strip()}" if clean_cat else desc.strip()
             row = {"mc": mc, "cmc": cmc, "material": material.strip(": "),
@@ -349,7 +548,10 @@ def _parse_cutting_sections(page: pymupdf.Page) -> List[Dict]:
         else:
             for cx, kind, val in cells:
                 g = _nearest(cx, sec["grades"], 25)
-                if not g or g not in sec["feeds"] or kind == "dash":
+                if not g:
+                    sec["unmatched"] += 1      # a value with no grade column above it
+                    continue
+                if g not in sec["feeds"] or kind == "dash":
                     continue
                 row["values"][g] = val if kind == "range" else {"nominal": val}
         sec["rows"].append(row)
@@ -371,7 +573,7 @@ def _emit(sections: List[Dict], meta: Dict) -> List[Dict]:
                         "fn_max_mm_rev": fn[-1],
                         "vc_at_fn_min_m_min": nominal, "vc_at_fn_mid_m_min": nominal, "vc_at_fn_max_m_min": nominal,
                         "modifiers": _mods(r, {"vc_range_m_min": [lo_vc, hi_vc],
-                                               "speed_note": "start value; valid for all feeds in the feed range"}),
+                                               "speed_note": "start value; valid for all feeds in the feed range"}, meta),
                     })
                     continue
                 if fn is None and len(vc) == 1:
@@ -380,11 +582,12 @@ def _emit(sections: List[Dict], meta: Dict) -> List[Dict]:
                     continue
                 lo, hi = 0, len(fn) - 1
                 out.append({
-                    "brand": BRAND, "grade": grade, "catalog_number": "",
+                    "brand": BRAND, "grade": grade, "catalog_number": "", "hardness": _hardness_text(r),
                     "iso_group": sec["group"] or (r["mc"][:1] if r["mc"] else ""),
                     "material_code": r["mc"], "cmc_no": r["cmc"], "material": r["material"],
                     "hardness_hb": r["hb"], "kc1_n_mm2": r["kc1"],
                     "application": meta["application"],
+                    "operation": meta.get("operation", ""), "feed_type": meta.get("feed_type", "fn"),
                     "fn_min_mm_rev": fn[lo] if len(fn) > 1 else None,
                     "fn_mid_mm_rev": fn[1] if len(fn) == 3 else None,
                     "fn_max_mm_rev": fn[hi] if len(fn) > 1 else None,
@@ -392,6 +595,7 @@ def _emit(sections: List[Dict], meta: Dict) -> List[Dict]:
                     "vc_at_fn_mid_m_min": vc[1] if len(vc) == 3 else (vc[0] if len(vc) == 1 else None),
                     "vc_at_fn_max_m_min": vc[hi] if len(vc) > 1 else None,
                     "modifiers": ({"feed_note": "feed = thread pitch"} if len(vc) == 1 else
+                                  {"feed_note": HEX_MILLING_NOTE} if meta.get("feed_type") == "hex" else
                                   {"feed_note": "hex (max chip thickness) ≈ fn"}) | {"coolant": "with cutting fluid"}
                                  | ({"hardness": r["hardness_note"]} if r.get("hardness_note") else {}),
                     "source": meta["source"], "page": meta["page"],
@@ -399,23 +603,56 @@ def _emit(sections: List[Dict], meta: Dict) -> List[Dict]:
     return out
 
 
+def _hardness_text(r: Dict) -> str:
+    """'275 HB', '50 HRC', '950 Rm (tensile strength, MPa)' - part of the row's identity, because
+    a catalog lists e.g. 'Hardened and tempered' twice under one material code at two hardnesses."""
+    if r.get("hb") is not None:
+        return f"{r['hb']:g} HB"
+    return r.get("hardness_note") or ""
+
+
 def _base_row(sec: Dict, r: Dict, meta: Dict, grade: str) -> Dict:
     return {
-        "brand": BRAND, "grade": grade, "catalog_number": "",
+        "brand": BRAND, "grade": grade, "catalog_number": "", "hardness": _hardness_text(r),
         "iso_group": sec["group"] or (r["mc"][:1] if r["mc"] else ""),
         "material_code": r["mc"], "cmc_no": r["cmc"], "material": r["material"],
         "hardness_hb": r["hb"], "kc1_n_mm2": r["kc1"], "application": meta["application"],
+        "operation": meta.get("operation", ""), "feed_type": meta.get("feed_type", "fn"),
         "source": meta["source"], "page": meta["page"],
     }
 
 
-def _mods(r: Dict, extra: Dict) -> Dict:
-    return {"feed_note": "hex (max chip thickness) ≈ fn", "coolant": "with cutting fluid"} | extra | (
+HEX_MILLING_NOTE = ("fn_* columns hold max chip thickness hex in mm, not mm/rev; "
+                    "convert to feed per tooth fz using the cutter's entering angle and radial engagement")
+
+
+def _mods(r: Dict, extra: Dict, meta: Optional[Dict] = None) -> Dict:
+    note = HEX_MILLING_NOTE if meta and meta.get("feed_type") == "hex" else "hex (max chip thickness) ≈ fn"
+    return {"feed_note": note, "coolant": "with cutting fluid"} | extra | (
         {"hardness": r["hardness_note"]} if r.get("hardness_note") else {})
 
 
 def is_metric_cutting_page(text: str) -> bool:
-    return "Cutting speed recommendations, metric values" in text.replace("\n", " ")
+    """Turning: 'Cutting speed recommendations, metric values'; milling: 'Milling with large
+    engagement, metric values'. Drilling pages ('Metric values') have their own parser."""
+    t = text.replace("\n", " ")
+    return "metric values" in t and "Cutting data" in t
+
+
+MILLING_OPERATION_RE = re.compile(r"Milling with (\w+) engagement")
+
+
+def page_meta(page: pymupdf.Page, source: str) -> Dict:
+    lines = _lines(page)
+    text = page.get_text().replace("\n", " ")
+    meta = {"application": _page_title(lines), "source": source, "page": page.number + 1,
+            "operation": "", "feed_type": "fn"}
+    m = MILLING_OPERATION_RE.search(text)
+    if m:
+        meta["operation"] = f"{m.group(1)} engagement"
+    if "MILLING" in meta["application"]:
+        meta["feed_type"] = "hex"     # tables give max chip thickness, hex mm
+    return meta
 
 
 def _hardness(ws: List[Word], x: Optional[float]) -> Tuple[Optional[float], str]:
@@ -452,6 +689,7 @@ def parse_catalog(path: str, source: str) -> Tuple[List[Dict], List[Dict], List[
     inserts: List[Dict] = []
     cutting: List[Dict] = []
     warnings: List[str] = []
+    GROUP_FALLBACKS.clear()
     prev: Optional[Tuple[List[Dict], Dict]] = None   # sections + meta of the last metric page
     with pymupdf.open(path) as doc:
         for page in doc:
@@ -464,8 +702,14 @@ def parse_catalog(path: str, source: str) -> Tuple[List[Dict], List[Dict], List[
                                 and "inch values" not in text and "metric values" not in text)
             if not (is_metric_cutting_page(text) or continues_metric):
                 continue
-            meta = {"application": _page_title(_lines(page)), "source": source, "page": page.number + 1}
-            sections = _parse_cutting_sections(page)
+            meta = page_meta(page, source)
+            sections = []
+            for s_ in _parse_cutting_sections(page):
+                if s_["unmatched"]:
+                    warnings.append(f"page {page.number + 1}: {s_['unmatched']} speed value(s) in a "
+                                    f"{s_['group'] or 'continuation'} table have no grade column; table skipped")
+                    s_ = dict(s_, rows=[{**r, "values": {}} for r in s_["rows"]])   # keep rows for pairing
+                sections.append(s_)
             has_codes = any(r["mc"] or r.get("cmc") for s_ in sections for r in s_["rows"])
             if has_codes:
                 if prev:
@@ -488,4 +732,7 @@ def parse_catalog(path: str, source: str) -> Tuple[List[Dict], List[Dict], List[
                     rb["values"].update(ra["values"])
         if prev:
             cutting += _emit(*prev)
+    for pg, fam in sorted(set(GROUP_FALLBACKS)):
+        warnings.append(f"page {pg}: insert table ({fam or 'unnamed'}) has no ISO group boundaries "
+                        f"(coloured cells or rules); left out rather than guessed")
     return inserts, cutting, warnings
