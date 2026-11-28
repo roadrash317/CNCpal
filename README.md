@@ -9,8 +9,8 @@ Cutting tool speeds and feeds, stored in Supabase.
   - `values_paired`: `true` means each speed belongs to its feed (turning, milling); `false` means independent min / recommended / max values (drilling).
   - `operation` (e.g. `large engagement`, `< 6 x DC`), `tool_family` (e.g. `CoroDrill 870`) and `dc_min_mm`/`dc_max_mm` (drill diameter range) qualify the row.
   - Aluminium/non-ferrous rows may give one start speed valid over a range; the range is in `modifiers.vc_range_m_min`.
-  - Drilling rows: one row per material x grade x drill-diameter range (`dc_min_mm`-`dc_max_mm`); `operation` holds the drill length and insert variant/geometry (e.g. `4-5xD; 4xD, -L5W`). For CoroDrill 880 the grade is the peripheral insert; the central insert is always GC1044 (`modifiers.grade_note`). For DS20, `fn_mid_mm_rev` is the middle of the feed range, which the catalog gives as the recommended start.
-- `insert_cutting_data` (view): speeds and feeds for each insert, joining the two on brand, grade, ISO group and application.
+  - Drilling rows: one row per material x grade x drill-diameter range (`dc_min_mm`-`dc_max_mm`); `operation` holds the drill length and insert variant/geometry (e.g. `4-5xD; 4xD, -L5W`). For CoroDrill 880 the grade is the peripheral insert; the central insert is always GC1044 (`modifiers.grade_note`). For DS20, `fn_mid_mm_rev` is the middle of the feed range, which the catalog gives as the recommended start. Coromant U rows say which insert position (peripheral/central) and choice (first choice/complementary) the grade is for. Trepanning tables print some values in merged cells; a value floating between rows is applied only to the rows of the same material category that have none of their own.
+- `insert_cutting_data` (view): speeds and feeds for each insert, joining the two on brand, grade, ISO group and application. For drill inserts it also matches the drill diameter (`inserts.dc_min_mm`/`dc_max_mm`: the exact DC of a CoroDrill 870 tip, or the diameters whose drill bodies take that insert size) and the insert geometry/variant (`modifiers.geometries` vs the insert's chipbreaker).
 - `cutting_tools_legacy_20261124`: the old GPT-extracted rows. Many values are wrong; don't use them.
 
 The database rejects cutting speeds outside 0–3500 m/min and feeds outside 0–3 mm/rev. The loaders also reject speeds that don't fall smoothly with feed (catalog misprints such as `385-315-20`) and leave out any table they can't map to grade columns or ISO groups exactly, with a warning, rather than guess.
@@ -24,7 +24,7 @@ pip install -r requirements.txt
 ## Loading data
 | Source | Command | Cost |
 |---|---|---|
-| Sandvik Coromant ordering catalog PDF (turning, milling, drilling: CoroDrill 870 / 880 / DS20) | `python load_sandvik.py catalog.pdf "Turning tools C-2900-27 (2023)"` | free, no LLM |
+| Sandvik Coromant ordering catalog PDF (turning, milling, drilling: CoroDrill 870 / 880 / DS20, Coromant U, trepanning) | `python load_sandvik.py catalog.pdf "Turning tools C-2900-27 (2023)"` | free, no LLM |
 | Hand-entered CSV (e.g. Widia's online tool) | `python import_csv.py tools.csv` (template: `templates/cutting_tools_template.csv`) | free |
 | Other text PDF catalogs | `python ingest.py catalog.pdf` | GPT-4o |
 
