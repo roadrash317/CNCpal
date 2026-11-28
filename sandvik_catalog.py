@@ -171,6 +171,14 @@ def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
         if (" insert" in t or " tool for " in t) and len(t) < 90 and not t.startswith(("Inserts", "Cutting")):
             family = t.strip()
             break
+    if not family:
+        # Otherwise the product name is the line just under the running header,
+        # e.g. "CoroDrill 870 drill tip", "CoroMill 327 solid-carbide head for grooving".
+        for y, ws in lines[:6]:
+            t = " ".join(w[4] for w in ws).replace("®", "").strip()
+            if 25 <= y <= 45 and len(ws) >= 2 and len(t) < 90:
+                family = t
+                break
 
     headers = [(idx, x) for idx, (y, ws) in enumerate(lines) if (x := _is_code_header(ws)) is not None]
     for h, (idx, code_x) in enumerate(headers):
