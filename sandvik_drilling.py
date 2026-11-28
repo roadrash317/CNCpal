@@ -172,7 +172,8 @@ def parse_drilling_spread(left: pymupdf.Page, right: pymupdf.Page, source: str) 
                     "feed_type": "fn", "values_paired": False, "dc_min_mm": dlo, "dc_max_mm": dhi,
                     "fn_min_mm_rev": fn[0], "fn_mid_mm_rev": fn[1], "fn_max_mm_rev": fn[2],
                     "vc_at_fn_min_m_min": vc[0], "vc_at_fn_mid_m_min": vc[1], "vc_at_fn_max_m_min": vc[2],
-                    "modifiers": {"geometry": geom, "grade_rank": rank,
+                    "modifiers": {"geometry": geom, "geometries": re.findall(r"-[A-Z0-9]+", geom),
+                                  "grade_rank": rank,
                                   "note": "speeds and feeds are independent min / recommended / max values"},
                     "source": source, "page": left.number + 1,
                 })
@@ -199,8 +200,19 @@ def parse_drilling(path: str, source: str) -> Tuple[List[Dict], List[str]]:
             rows += r
             warnings += w
         for page in doc:
-            if is_drilling_block_page(page.get_text()):
+            text = page.get_text()
+            if is_drilling_block_page(text):
                 r, w = parse_drilling_blocks(page, source)
+                rows += r
+                warnings += w
+            elif "DRILLING" in text and "Cutting data" in text and _is_metric_units(text):
+                head = " ".join(" ".join(w[4] for w in ws) for y, ws in _lines(page)[:4] if 25 <= y <= 45)
+                if "Coromant U" in head:
+                    r, w = parse_coromant_u(page, source)
+                elif head.startswith("Trepanning"):
+                    r, w = parse_trepanning(page, source)
+                else:
+                    continue
                 rows += r
                 warnings += w
     # "Central insert grade is always 1044" is printed on some CoroDrill 880 pages but holds for the
@@ -352,7 +364,7 @@ def parse_drilling_blocks(page: pymupdf.Page, source: str) -> Tuple[List[Dict], 
                         "fn_min_mm_rev": fmin, "fn_max_mm_rev": fmax,
                         "fn_mid_mm_rev": round((fmin + fmax) / 2, 3) if start_note else None,
                         "vc_at_fn_min_m_min": vc[0], "vc_at_fn_mid_m_min": vc[1], "vc_at_fn_max_m_min": vc[2],
-                        "modifiers": {"grade_rank": rank,
+                        "modifiers": {"grade_rank": rank, "geometries": [name.split(", ")[-1]],
                                       "note": "speeds and feeds are independent min / recommended / max values"}
                                      | ({"fn_mid_note": "middle of the feed range, the catalog's recommended start"}
                                         if start_note else {}) | central_note,
@@ -365,3 +377,235 @@ def is_drilling_block_page(text: str) -> bool:
     t = text.replace("\n", " ")
     return ("DRILLING" in t and "Metric values" in t and "Cutting data" in t
             and re.search(r"Drill length [\d-]+xD", t) is not None and "correlating with" not in t)
+
+
+# ---------------------------------------------------------------------------
+# Drill diameters for drill inserts
+# ---------------------------------------------------------------------------
+def family_key(family: str) -> str:
+    """'CoroDrill 880 insert for drilling' and 'CoroDrill 880 indexable insert drill' -> 'CoroDrill 880';
+    'Trepanning inserts' and 'Trepanning tool' -> 'Trepanning'."""
+    words = family.replace("®", "").split()
+    return " ".join(words[:2]) if words and words[0].startswith("Coro") else (words[0] if words else "")
+
+
+def drill_body_sizes(path: str) -> Dict[Tuple[str, str], List[float]]:
+    """Drill-body tables list each drill diameter DC with the insert sizes it takes, e.g.
+    '12.00  01C  01P ... 880-D1200C4-03'. Returns {(family key, insert size): [DC, ...]}."""
+    sizes: Dict[Tuple[str, str], List[float]] = {}
+    with pymupdf.open(path) as doc:
+        for page in doc:
+            text = page.get_text()
+            if "DRILLING" not in text or "Ordering" not in text:
+                continue
+            if not re.search(r"Dimensions,\s*mm", text):
+                continue      # inch-only pages give DC in inches
+            lines = _lines(page)
+            family = next((" ".join(w[4] for w in ws) for y, ws in lines[:6] if 25 <= y <= 45), "")
+            key = family_key(family)
+            for i, (y, ws) in enumerate(lines):
+                texts = [w[4] for w in ws]
+                if "DC" not in texts or "Ordering" not in texts or "INSUC" in texts:
+                    continue
+                dc_x = next(_cx(w) for w in ws if w[4] == "DC")
+                lu_x = next((w[0] for w in ws if w[4] in ("LU", "LU\"")), None)
+                if lu_x is None:
+                    continue
+                for by, bw in lines[i + 1:]:
+                    if any(w[4] == "Ordering" for w in bw):
+                        break
+                    dc = next((float(w[4]) for w in bw if abs(_cx(w) - dc_x) < 10 and re.fullmatch(r"\d+\.\d+", w[4])), None)
+                    if dc is None:
+                        continue
+                    for w in bw:
+                        if dc_x + 8 < w[0] < lu_x and re.fullmatch(r"\d{2}[CP]?", w[4]):
+                            sizes.setdefault((key, w[4]), []).append(dc)
+    return sizes
+
+
+def apply_drill_diameters(inserts: List[Dict], path: str) -> int:
+    """Give drill inserts the range of drill diameters whose bodies take their insert size.
+    Returns how many insert rows got a range."""
+    sizes = drill_body_sizes(path)
+    n = 0
+    for r in inserts:
+        if r.get("application") != "DRILLING" or r.get("dc_min_mm") is not None or not r.get("insert_size"):
+            continue
+        dcs = sizes.get((family_key(r["product_family"]), r["insert_size"]))
+        if dcs:
+            r["dc_min_mm"], r["dc_max_mm"] = min(dcs), max(dcs)
+            n += 1
+    return n
+
+
+# ---------------------------------------------------------------------------
+# Coromant U and trepanning (CMC-numbered tables)
+# ---------------------------------------------------------------------------
+GEO_GRADE_RE = re.compile(r"^(T?-\d+)/([A-Z0-9]+)$")        # "-53/3040", "T-53/1020", "-53/H13A"
+SPEED_RE = re.compile(r"^\((\d+)-(\d+)\)$")                 # "(230-380)"
+DIAM1_RE = re.compile(r"^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$")
+
+
+def group_from_cmc(cmc: str) -> str:
+    """ISO group from Sandvik's CMC material number: 01-06 steel P (except 05 stainless, M),
+    15 cast stainless M, 07-09 cast iron K, 20-23 heat-resistant/titanium S, 30-33 non-ferrous N,
+    04 and 10 hardened/chilled H."""
+    head = cmc.split(".")[0]
+    return {"01": "P", "02": "P", "03": "P", "06": "P", "05": "M", "15": "M", "07": "K", "08": "K",
+            "09": "K", "20": "S", "23": "S", "30": "N", "31": "N", "32": "N", "33": "N",
+            "04": "H", "10": "H"}.get(head, "")
+
+
+def _is_metric_units(text: str) -> bool:
+    t = text.replace("\n", " ")
+    return "m/min" in t and "mm/r" in t and "ft/min" not in t
+
+
+def parse_coromant_u(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    lines = _lines(page)
+    where = f"page {page.number + 1} (Coromant U)"
+    hdr = next(((y, ws) for y, ws in lines if {"Dc", "fn", "vc"} <= {w[4] for w in ws}), None)
+    if not hdr:
+        return [], [f"{where}: header not recognised; skipped"]
+    hy, hws = hdr
+    x = {w[4]: _cx(w) for w in hws if w[4] in ("HB", "Dc", "fn", "vc")}
+    pc = [(_cx(w), w[4]) for w in hws if w[4] in ("P", "C") and _cx(w) > x["vc"]]
+    if [t for _, t in pc] != ["P", "C", "P", "C"]:
+        return [], [f"{where}: geometry/grade columns not recognised; skipped"]
+    roles = [(cx, ("first choice" if k < 2 else "complementary"), ("peripheral" if t == "P" else "central"))
+             for k, (cx, t) in enumerate(pc)]
+    geo_start = pc[0][0] - 25
+    body = [(y, ws) for y, ws in lines if hy < y < 790]
+    diam = [(y, ws, next(w for w in ws if DIAM1_RE.match(w[4]) and abs(_cx(w) - x["Dc"]) < 14))
+            for y, ws in body if any(DIAM1_RE.match(w[4]) and abs(_cx(w) - x["Dc"]) < 14 for w in ws)]
+    if not diam:
+        return [], [f"{where}: no diameter rows; skipped"]
+    first_d = diam[0][2][4]
+    blocks: List[List] = []
+    for row in diam:
+        if row[2][4] == first_d or not blocks:
+            blocks.append([])
+        blocks[-1].append(row)
+    out: List[Dict] = []
+    warnings: List[str] = []
+    for b, block in enumerate(blocks):
+        y0, y1 = block[0][0] - 1, (blocks[b + 1][0][0] - 1 if b + 1 < len(blocks) else 790)
+        blines = [(y, ws) for y, ws in body if y0 <= y < y1]
+        cmcs, hb_txt, desc, speed = [], "", [], None
+        for y, ws in blines:
+            for k, w in enumerate(ws):
+                t = w[4]
+                if w[0] < x["HB"] - 30 and re.fullmatch(r"\d{2}\.\d{1,2}", t):
+                    cmcs.append(t)
+                elif abs(_cx(w) - x["HB"]) < 22 and DIAM1_RE.match(t) and float(DIAM1_RE.match(t).group(2)) > 30:
+                    hb_txt = t
+                elif w[0] < x["HB"] - 15 and not (len(t) == 1 and t in ISO_GROUPS):
+                    desc.append(t)
+                elif re.fullmatch(r"\d{2,4}", t) and abs(_cx(w) - x["vc"]) < 14:
+                    tail = "".join(v[4] for v in ws[k + 1:] if v[0] < geo_start)
+                    m = SPEED_RE.match(tail)
+                    if not m:
+                        return [], [f"{where}: speed '{t} {tail}' not understood; page skipped"]
+                    lo, hi = sorted((float(m.group(1)), float(m.group(2))))
+                    speed = (lo, float(t), hi)
+        if not cmcs or speed is None:
+            warnings.append(f"{where}: block {b + 1} ({' '.join(desc)[:30]}) lacks a CMC number or speed; skipped")
+            continue
+        for y, ws, dw in block:
+            dlo, dhi = (float(v) for v in DIAM1_RE.match(dw[4]).groups())
+            fnw = [w for w in ws if abs(_cx(w) - x["fn"]) < 16 and DIAM1_RE.match(w[4])]
+            if len(fnw) != 1:
+                return [], [f"{where}: diameter row {dw[4]} has no single feed range; page skipped"]
+            fmin, fmax = (float(v) for v in DIAM1_RE.match(fnw[0][4]).groups())
+            for w in ws:
+                m = GEO_GRADE_RE.match(w[4])
+                if not m or w[0] < geo_start:
+                    continue
+                cx, choice, position = min(roles, key=lambda r: abs(r[0] - _cx(w)))
+                if abs(cx - _cx(w)) > 22:
+                    return [], [f"{where}: entry {w[4]} is outside the geometry/grade columns; page skipped"]
+                geometry, grade = m.group(1), _normalize_grade(m.group(2))
+                for cmc in cmcs:
+                    out.append({
+                        "brand": BRAND, "grade": grade, "catalog_number": "",
+                        "tool_family": "Coromant U", "operation": f"{choice}, {position} insert, {geometry}",
+                        "iso_group": group_from_cmc(cmc), "material_code": "", "cmc_no": cmc,
+                        "material": " ".join(desc), "hardness": f"{hb_txt} HB" if hb_txt else "", "hardness_hb": None,
+                        "application": "DRILLING", "feed_type": "fn", "values_paired": False,
+                        "dc_min_mm": dlo, "dc_max_mm": dhi,
+                        "fn_min_mm_rev": fmin, "fn_mid_mm_rev": None, "fn_max_mm_rev": fmax,
+                        "vc_at_fn_min_m_min": speed[0], "vc_at_fn_mid_m_min": speed[1], "vc_at_fn_max_m_min": speed[2],
+                        "modifiers": {"geometry": geometry, "insert_position": position, "choice": choice,
+                                      "note": "speed: recommended start with its min-max range; feed: min-max range"},
+                        "source": source, "page": page.number + 1,
+                    })
+    return out, warnings
+
+
+def parse_trepanning(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    """CMC rows grouped in categories separated by drawn rules. A value on a CMC row belongs to that
+    row; a value floating on a line without a CMC number fills the rows of its category that have
+    none of their own (the catalog centres merged cells). Rows with no feed or speed are skipped."""
+    lines = _lines(page)
+    where = f"page {page.number + 1} (Trepanning)"
+    hdr = next(((y, ws) for y, ws in lines if {"Dc", "fn", "vc"} <= {w[4] for w in ws}), None)
+    if not hdr:
+        return [], [f"{where}: header not recognised; skipped"]
+    hy, hws = hdr
+    x = {w[4]: _cx(w) for w in hws if w[4] in ("HB", "Dc", "fn", "vc", "Grade")}
+    rules = sorted({round(dr["rect"].y0, 1) for dr in page.get_drawings()
+                    if dr["rect"].height < 1.2 and dr["rect"].x0 <= x["fn"] <= dr["rect"].x1 and dr["rect"].y0 > hy})
+    if len(rules) < 2:
+        return [], [f"{where}: category borders not found; skipped"]
+
+    def cell(ws, key, pattern, tol=18):
+        return next((w[4] for w in ws if abs(_cx(w) - x[key]) < tol and re.fullmatch(pattern, w[4])), None)
+
+    # Drill diameter is a merged cell; when the page gives only one value, it holds for every row.
+    page_dc = {cell(ws, "Dc", r"\d+-\d+") for y, ws in lines if y > hy} - {None}
+    single_dc = page_dc.pop() if len(page_dc) == 1 else None
+    out: List[Dict] = []
+    for top, bottom in zip(rules, rules[1:]):
+        cat_lines = [(y, ws) for y, ws in lines if top < y < bottom]
+        rows, floating, category = [], {}, []
+        for y, ws in cat_lines:
+            cmc = next((w[4] for w in ws if w[0] < 75 and re.fullmatch(r"\d{2}\.\d{1,2}", w[4])), None)
+            vals = {"dc": cell(ws, "Dc", r"\d+-\d+"), "fn": cell(ws, "fn", r"\d*\.\d+-\d*\.\d+"),
+                    "vc": cell(ws, "vc", r"\d+-\d+"), "gg": next((w[4] for w in ws if GEO_GRADE_RE.match(w[4])), None)}
+            if cmc:
+                desc = " ".join(w[4] for w in ws if 75 < w[0] < x["HB"] - 20)
+                rows.append({"cmc": cmc, "desc": desc, "hb": cell(ws, "HB", r"\d+-\d+"), **vals})
+            else:
+                for k, v in vals.items():
+                    if v:
+                        floating.setdefault(k, []).append(v)
+                if not any(vals.values()):
+                    category.append(" ".join(w[4] for w in ws if 75 < w[0] < x["HB"] - 20 and not (len(w[4]) == 1 and w[4] in ISO_GROUPS)))
+        for k, vs in floating.items():
+            if len(set(vs)) != 1:
+                return [], [f"{where}: category {' '.join(category)} has differing floating {k} values {vs}; page skipped"]
+            for r in rows:
+                if not r[k]:
+                    r[k] = vs[0]
+        for r in rows:
+            r["dc"] = r["dc"] or single_dc
+            if not (r["fn"] and r["vc"] and r["gg"] and r["dc"]):
+                continue
+            dlo, dhi = (float(v) for v in r["dc"].split("-"))
+            fmin, fmax = (float(v) for v in r["fn"].split("-"))
+            vmin, vmax = sorted(float(v) for v in r["vc"].split("-"))
+            geometry, grade = GEO_GRADE_RE.match(r["gg"]).groups()
+            out.append({
+                "brand": BRAND, "grade": _normalize_grade(grade), "catalog_number": "",
+                "tool_family": "Trepanning", "operation": geometry,
+                "iso_group": group_from_cmc(r["cmc"]), "material_code": "", "cmc_no": r["cmc"],
+                "material": f"{' '.join(c for c in category if c)}: {r['desc']}".strip(": "),
+                "hardness": f"{r['hb']} HB" if r["hb"] else "", "hardness_hb": None,
+                "application": "DRILLING", "feed_type": "fn", "values_paired": False,
+                "dc_min_mm": dlo, "dc_max_mm": dhi,
+                "fn_min_mm_rev": fmin, "fn_mid_mm_rev": None, "fn_max_mm_rev": fmax,
+                "vc_at_fn_min_m_min": vmin, "vc_at_fn_mid_m_min": None, "vc_at_fn_max_m_min": vmax,
+                "modifiers": {"geometry": geometry, "note": "speed and feed are min-max ranges"},
+                "source": source, "page": page.number + 1,
+            })
+    return out, []

@@ -13,7 +13,7 @@ import sys
 
 from cncpal_common import CUTTING_DATA_KEY, INSERTS_KEY, check_cutting_row, get_supabase, upsert_rows
 from sandvik_catalog import parse_catalog
-from sandvik_drilling import parse_drilling
+from sandvik_drilling import apply_drill_diameters, parse_drilling
 
 
 def main() -> None:
@@ -23,6 +23,9 @@ def main() -> None:
     path, source = args
     print(f"Reading {path} ...")
     inserts, cutting, warnings = parse_catalog(path, source)
+    sized = apply_drill_diameters(inserts, path)
+    if sized:
+        print(f"Gave {sized} drill insert rows a drill-diameter range from the drill-body tables")
     drilling, drill_warnings = parse_drilling(path, source)
     cutting += drilling
     warnings += drill_warnings

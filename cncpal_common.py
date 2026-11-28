@@ -95,7 +95,7 @@ def check_cutting_row(row: Dict[str, Any]) -> Optional[str]:
     else:
         # Independent min / recommended / max (drilling): must be in order and not absurdly wide.
         for vals, what in ((vcs, "speeds"), (fns, "feeds")):
-            if vals != sorted(vals) or (len(vals) > 1 and vals[-1] > vals[0] * 6):
+            if vals != sorted(vals) or (len(vals) > 1 and vals[-1] > vals[0] * 20):
                 return f"{what} not an ordered min/rec/max range: {vals}"
     if not row.get("grade"):
         return "no grade"

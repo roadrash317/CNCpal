@@ -184,6 +184,9 @@ def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
     for h, (idx, code_x) in enumerate(headers):
         y, ws = lines[idx]
         ansi_x = next((w[0] for w in ws if w[4] == "ANSI"), 10_000)
+        # Drill inserts: insert size (INSUC, e.g. "01C") and, for drill tips, the drill diameter DC
+        insuc_x = next((_cx(w) for w in ws if w[4] == "INSUC" and w[0] < code_x), None)
+        dc_x = next((_cx(w) for w in ws if w[4] == "DC" and w[0] < code_x), None)
         prev_y = lines[headers[h - 1][0]][0] if h else -1
         band = [l for l in lines if max(prev_y + 1, y - 50) <= l[0] <= y + 1]
         grade_cols = sorted((_cx(w), w[4]) for _, bw in band for w in bw
@@ -227,7 +230,12 @@ def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
                     re.fullmatch(r"[A-Z0-9][A-Z0-9./-]*", part) for part in code.split()):
                 continue
             ansi = " ".join(w[4] for w in bw if w[0] >= ansi_x - 6 and w[4] not in STARS)
-            codes.append((by, code, ansi))
+            # INSUC heading sits over the size code and the C/P position letter next to it
+            size = next((w[4] for w in bw if insuc_x is not None and abs(_cx(w) - insuc_x) < 32
+                         and w[0] < code_x and re.fullmatch(r"\d{2}[CP]?", w[4])), "")
+            dc = next((float(w[4]) for w in bw if dc_x is not None and abs(_cx(w) - dc_x) < 10
+                       and re.fullmatch(r"\d+\.\d+", w[4])), None)
+            codes.append((by, code, ansi, size, dc))
         if not codes:
             continue
         for by, bw in body:
@@ -254,6 +262,8 @@ def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
                     "recommendation": STARS[s_[4]],
                     "product_family": family,
                     "application": application,
+                    "insert_size": code[3],
+                    "dc_min_mm": code[4], "dc_max_mm": code[4],
                     "source": source,
                     "page": page.number + 1,
                 })
