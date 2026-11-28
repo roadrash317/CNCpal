@@ -11,7 +11,12 @@ load_dotenv()
 
 # Unique keys of each table (must match the constraints in supabase/migrations)
 INSERTS_KEY = ["brand", "iso_code", "grade", "iso_group"]
-CUTTING_DATA_KEY = ["brand", "grade", "catalog_number", "material_code", "cmc_no", "application"]
+CUTTING_DATA_KEY = ["brand", "grade", "catalog_number", "tool_family", "operation", "material_code", "cmc_no",
+                    "hardness", "application", "feed_type", "dc_min_mm", "dc_max_mm"]
+# Columns that default to '' / 'fn' / true in the database; filled in so every row has the same keys.
+CUTTING_DATA_DEFAULTS = {"catalog_number": "", "tool_family": "", "operation": "", "material_code": "",
+                         "cmc_no": "", "hardness": "", "application": "", "feed_type": "fn",
+                         "dc_min_mm": None, "dc_max_mm": None, "values_paired": True}
 
 # Sanity limits, mirrored by CHECK constraints in the database. Rows outside them are rejected.
 MAX_VC_M_MIN = 3500
@@ -79,13 +84,19 @@ def check_cutting_row(row: Dict[str, Any]) -> Optional[str]:
         return f"cutting speed outside 0-{MAX_VC_M_MIN} m/min: {vcs}"
     if any(not (0 < f <= MAX_FN_MM_REV) for f in fns):
         return f"feed outside 0-{MAX_FN_MM_REV} mm/rev: {fns}"
-    # Speeds at min -> mid -> max feed should fall gently; a sudden drop is usually a misprint
-    # (e.g. "385-315-20" where the neighbouring rows read ~205).
-    # Two-value ranges span the whole feed range (often 10x), so they may fall further.
-    min_step = 0.4 if len(vcs) == 3 else 0.25
-    for a, b in zip(vcs, vcs[1:]):
-        if b > a * 1.05 or b < a * min_step:
-            return f"speeds don't fall smoothly with feed: {vcs}"
+    if row.get("values_paired", True):
+        # Speeds at min -> mid -> max feed should fall gently; a sudden drop is usually a misprint
+        # (e.g. "385-315-20" where the neighbouring rows read ~205).
+        # Two-value ranges span the whole feed range (often 10x), so they may fall further.
+        min_step = 0.4 if len(vcs) == 3 else 0.25
+        for a, b in zip(vcs, vcs[1:]):
+            if b > a * 1.05 or b < a * min_step:
+                return f"speeds don't fall smoothly with feed: {vcs}"
+    else:
+        # Independent min / recommended / max (drilling): must be in order and not absurdly wide.
+        for vals, what in ((vcs, "speeds"), (fns, "feeds")):
+            if vals != sorted(vals) or (len(vals) > 1 and vals[-1] > vals[0] * 6):
+                return f"{what} not an ordered min/rec/max range: {vals}"
     if not row.get("grade"):
         return "no grade"
     return None
@@ -119,9 +130,11 @@ def upsert_rows(supabase: Client, table: str, rows: List[Dict[str, Any]], key: L
     Postgres rejects an upsert that hits the same key twice in one statement, so duplicates
     (e.g. an insert printed on two catalog pages) are collapsed, keeping the first one.
     """
+    if table == "cutting_data":
+        rows = [CUTTING_DATA_DEFAULTS | row for row in rows]
     unique: Dict[tuple, Dict[str, Any]] = {}
     for row in rows:
-        unique.setdefault(tuple(row.get(k) or "" for k in key), row)
+        unique.setdefault(tuple(row.get(k) if row.get(k) is not None else "" for k in key), row)
     payload = list(unique.values())
     if table == "cutting_data":
         kept = []

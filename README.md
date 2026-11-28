@@ -4,11 +4,15 @@ Cutting tool speeds and feeds, stored in Supabase.
 
 ## Tables (see `supabase/migrations/`)
 - `inserts`: which insert (ISO / ordering code) is sold in which grade, per ISO material group (P M K N S H), marked recommended or complementary.
-- `cutting_data`: recommended cutting speed (Vc, m/min) per grade and workpiece material, at a min/mid/max feed (fn, mm/rev).
+- `cutting_data`: recommended cutting speed (Vc, m/min) per grade and workpiece material, at a min/mid/max feed.
+  - `feed_type` says what the feed columns hold: `fn` = mm/rev (turning, drilling), `hex` = max chip thickness in mm (milling), `fz` = mm/tooth.
+  - `values_paired`: `true` means each speed belongs to its feed (turning, milling); `false` means independent min / recommended / max values (drilling).
+  - `operation` (e.g. `large engagement`, `< 6 x DC`), `tool_family` (e.g. `CoroDrill 870`) and `dc_min_mm`/`dc_max_mm` (drill diameter range) qualify the row.
+  - Aluminium/non-ferrous rows may give one start speed valid over a range; the range is in `modifiers.vc_range_m_min`.
 - `insert_cutting_data` (view): speeds and feeds for each insert, joining the two on brand, grade, ISO group and application.
 - `cutting_tools_legacy_20261124`: the old GPT-extracted rows. Many values are wrong; don't use them.
 
-The database rejects cutting speeds outside 0–3500 m/min and feeds outside 0–3 mm/rev.
+The database rejects cutting speeds outside 0–3500 m/min and feeds outside 0–3 mm/rev. The loaders also reject speeds that don't fall smoothly with feed (catalog misprints such as `385-315-20`) and leave out any table they can't map to grade columns or ISO groups exactly, with a warning, rather than guess.
 
 ## Setup
 ```bash
@@ -19,7 +23,7 @@ pip install -r requirements.txt
 ## Loading data
 | Source | Command | Cost |
 |---|---|---|
-| Sandvik Coromant ordering catalog PDF | `python load_sandvik.py catalog.pdf "Turning tools C-2900-27 (2023)"` | free, no LLM |
+| Sandvik Coromant ordering catalog PDF (turning, milling) | `python load_sandvik.py catalog.pdf "Turning tools C-2900-27 (2023)"` | free, no LLM |
 | Hand-entered CSV (e.g. Widia's online tool) | `python import_csv.py tools.csv` (template: `templates/cutting_tools_template.csv`) | free |
 | Other text PDF catalogs | `python ingest.py catalog.pdf` | GPT-4o |
 
