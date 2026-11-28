@@ -79,6 +79,13 @@ def check_cutting_row(row: Dict[str, Any]) -> Optional[str]:
         return f"cutting speed outside 0-{MAX_VC_M_MIN} m/min: {vcs}"
     if any(not (0 < f <= MAX_FN_MM_REV) for f in fns):
         return f"feed outside 0-{MAX_FN_MM_REV} mm/rev: {fns}"
+    # Speeds at min -> mid -> max feed should fall gently; a sudden drop is usually a misprint
+    # (e.g. "385-315-20" where the neighbouring rows read ~205).
+    # Two-value ranges span the whole feed range (often 10x), so they may fall further.
+    min_step = 0.4 if len(vcs) == 3 else 0.25
+    for a, b in zip(vcs, vcs[1:]):
+        if b > a * 1.05 or b < a * min_step:
+            return f"speeds don't fall smoothly with feed: {vcs}"
     if not row.get("grade"):
         return "no grade"
     return None

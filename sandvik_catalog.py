@@ -33,7 +33,11 @@ Word = Tuple[float, float, float, float, str]  # x0, y0, x1, y1, text
 
 def _lines(page: pymupdf.Page, tol: float = 2.5) -> List[Tuple[float, List[Word]]]:
     """Group words into visual lines (by y), each sorted left to right."""
-    words = sorted((w[:5] for w in page.get_text("words")), key=lambda w: (w[1], w[0]))
+    width = page.rect.width
+    # Drop the A-H chapter tabs printed in the page margins; they land on random table rows.
+    words = sorted((w[:5] for w in page.get_text("words")
+                    if not (len(w[4]) == 1 and w[4] in "ABCDEFGH" and (w[0] < 25 or w[0] > width - 30))),
+                   key=lambda w: (w[1], w[0]))
     lines: List[Tuple[float, List[Word]]] = []
     for w in words:
         if lines and abs(w[1] - lines[-1][0]) <= tol:
@@ -207,6 +211,42 @@ def _range(text: str) -> List[float]:
     return [float(v) for v in text.split("-")]
 
 
+NOMINAL_RANGE_RE = re.compile(r"^\((\d+)-(\d+)\)\d?\)?$")   # "(2500-250)1)" after a nominal speed
+
+
+def _value_cells(ws: List[Word], min_x: float) -> List[Tuple[float, str, object]]:
+    """Speed cells on a row, left to right: (x centre, kind, value).
+
+    kind 'range'   -> [v1, v2(, v3)] speeds at the min(/mid)/max feed, e.g. 650-540-440
+    kind 'nominal' -> (speed, lo, hi) e.g. '2 000 (2500-250)1)': start at 2000 m/min, valid
+                      250-2500 m/min for all feeds in the range (used for aluminium / non-ferrous)
+    kind 'dash'    -> no recommendation for that grade
+    """
+    cells: List[Tuple[float, str, object]] = []
+    pending: List[Word] = []          # number words before a "(hi-lo)" token, e.g. "2", "000"
+    for w in ws:
+        if w[0] < min_x:
+            continue
+        t = w[4]
+        m = NOMINAL_RANGE_RE.match(t)
+        if m and pending:
+            nominal = float("".join(p[4] for p in pending))
+            a, b = float(m.group(1)), float(m.group(2))
+            cells.append(((pending[0][0] + w[2]) / 2, "nominal", (nominal, min(a, b), max(a, b))))
+            pending = []
+        elif re.fullmatch(r"\d{1,4}", t) and (not pending or (len(t) == 3 and w[0] - pending[-1][2] < 6)):
+            pending.append(w)
+        elif RANGE_RE.match(t):
+            cells.append((_cx(w), "range", _range(t)))
+            pending = []
+        elif t == "-":
+            cells.append((_cx(w), "dash", None))
+            pending = []
+        else:
+            pending = []
+    return cells
+
+
 def _parse_cutting_sections(page: pymupdf.Page) -> List[Dict]:
     """Split a metric cutting-speed page into sections (one per ISO group table)."""
     lines = _lines(page)
@@ -217,7 +257,11 @@ def _parse_cutting_sections(page: pymupdf.Page) -> List[Dict]:
     for y, ws in lines:
         texts = [w[4] for w in ws]
         starts_iso = len(texts) >= 2 and texts[0] == "ISO" and texts[1] in ISO_GROUPS
-        starts_cont = ("TOUGHNESS" in texts or "WEAR" in texts) and not starts_iso and (sec is None or sec["rows"])
+        has_grades = any(FULL_GRADE_RE.match(t) for t in texts)
+        # A continuation page (right-hand half of a spread) has no "ISO X" line; a new table starts at
+        # its TOUGHNESS/WEAR banner or, if there is none, at its row of grade names.
+        starts_cont = (("TOUGHNESS" in texts or "WEAR" in texts or has_grades)
+                       and not starts_iso and (sec is None or sec["rows"]))
         if starts_iso or starts_cont:
             sec = {"group": texts[1] if starts_iso else "", "grades": [], "feeds": {}, "rows": [],
                    "kc_x": None, "hb_x": None, "vc_x": None}
@@ -238,14 +282,27 @@ def _parse_cutting_sections(page: pymupdf.Page) -> List[Dict]:
             continue
         first = ws[0][4]
         has_code = bool(MC_RE.match(first) or (CMC_RE.match(first) and ws[0][0] < 90))
+        if has_code and not sec["grades"] and len(sections) > 1 and sec["group"]:
+            # Some tables (e.g. threading ISO N) print no header of their own and reuse the
+            # grade/speed columns of the table above them on the same page.
+            above = sections[-2]
+            for k in ("grades", "kc_x", "hb_x", "vc_x"):
+                sec[k] = above[k]
+            sec["feeds"] = dict(above["feeds"])
         min_x = (sec["vc_x"] - 15) if sec["vc_x"] else 0
         ranges = [w for w in ws if RANGE_RE.match(w[4]) and w[0] >= min_x]
-        dashes = [w for w in ws if w[4] == "-" and w[0] >= max(min_x, 300)]
+        cells = _value_cells(ws, min_x)
         if ranges and sec["grades"] and not sec["feeds"] and not has_code:
             for w in ranges:
                 g = _nearest(_cx(w), sec["grades"], 25)
                 if g:
                     sec["feeds"][g] = _range(w[4])
+            continue
+        # Material category headings ("Aluminum alloys" / "Wrought/wrought and") sit in the material
+        # column with no code and no speeds; they can wrap over two lines.
+        if not has_code and not cells and 90 < ws[0][0] < 200 and not has_grades and "N/mm2" not in texts:
+            category = f"{category} {' '.join(texts)}" if last_was_category else " ".join(texts)
+            last_was_category = True
             continue
         # Threading tables give a single cutting speed per grade and no feed (feed = thread pitch).
         single_vc = not sec["feeds"] and bool(sec["vc_x"]) and bool(sec["grades"])
@@ -257,15 +314,16 @@ def _parse_cutting_sections(page: pymupdf.Page) -> List[Dict]:
             cmc = next((w[4] for w in ws if CMC_RE.match(w[4]) and 60 < w[0] < 95), "")
             desc = " ".join(w[4] for w in ws if 90 < w[0] < ((sec["kc_x"] or 260) - 25))
             hb, hardness_note = _hardness(ws, sec["hb_x"])
-            row = {"mc": mc, "cmc": cmc, "material": f"{category}: {desc}" if category else desc,
+            # A heading like "Titanium alloys2) Rm3)" says the hardness column holds tensile strength.
+            if hb is not None and re.search(r"\bRm\d?\)?", category):
+                hb, hardness_note = None, f"{hb:g} Rm (tensile strength, MPa)"
+            clean_cat = re.sub(r"\s*\bRm\d?\)|(?<=[a-z])\d\)", "", category).strip()
+            material = f"{clean_cat}: {desc.strip()}" if clean_cat else desc.strip()
+            row = {"mc": mc, "cmc": cmc, "material": material.strip(": "),
                    "kc1": _num_near(ws, sec["kc_x"]), "hb": hb, "hardness_note": hardness_note, "values": {}}
-        elif ranges or dashes:
+        elif cells and not any(re.search(r"[A-Za-z]{3}", t) for t in texts):
             row = {"mc": None, "values": {}}  # continuation-page row: values only
         else:
-            if 90 < ws[0][0] < 200:
-                # Category headings can wrap over two lines ("Low-alloy steel" / "(alloying elements ≤5%)")
-                category = f"{category} {' '.join(texts)}" if last_was_category else " ".join(texts)
-                last_was_category = True
             continue
         if single_vc:
             for w in ws:
@@ -274,10 +332,11 @@ def _parse_cutting_sections(page: pymupdf.Page) -> List[Dict]:
                     if g:
                         row["values"][g] = [float(w[4])]
         else:
-            for w in ranges:
-                g = _nearest(_cx(w), sec["grades"], 25)
-                if g and g in sec["feeds"]:
-                    row["values"][g] = _range(w[4])
+            for cx, kind, val in cells:
+                g = _nearest(cx, sec["grades"], 25)
+                if not g or g not in sec["feeds"] or kind == "dash":
+                    continue
+                row["values"][g] = val if kind == "range" else {"nominal": val}
         sec["rows"].append(row)
     return [s for s in sections if s["rows"]]
 
@@ -290,6 +349,16 @@ def _emit(sections: List[Dict], meta: Dict) -> List[Dict]:
                 continue
             for grade, vc in r["values"].items():
                 fn = sec["feeds"].get(grade)
+                if isinstance(vc, dict):         # nominal speed valid across the whole feed range
+                    nominal, lo_vc, hi_vc = vc["nominal"]
+                    out.append(_base_row(sec, r, meta, grade) | {
+                        "fn_min_mm_rev": fn[0], "fn_mid_mm_rev": fn[1] if len(fn) == 3 else None,
+                        "fn_max_mm_rev": fn[-1],
+                        "vc_at_fn_min_m_min": nominal, "vc_at_fn_mid_m_min": nominal, "vc_at_fn_max_m_min": nominal,
+                        "modifiers": _mods(r, {"vc_range_m_min": [lo_vc, hi_vc],
+                                               "speed_note": "start value; valid for all feeds in the feed range"}),
+                    })
+                    continue
                 if fn is None and len(vc) == 1:
                     fn = [None]          # threading: feed is the thread pitch
                 if fn is None or len(fn) != len(vc):
@@ -315,6 +384,21 @@ def _emit(sections: List[Dict], meta: Dict) -> List[Dict]:
     return out
 
 
+def _base_row(sec: Dict, r: Dict, meta: Dict, grade: str) -> Dict:
+    return {
+        "brand": BRAND, "grade": grade, "catalog_number": "",
+        "iso_group": sec["group"] or (r["mc"][:1] if r["mc"] else ""),
+        "material_code": r["mc"], "cmc_no": r["cmc"], "material": r["material"],
+        "hardness_hb": r["hb"], "kc1_n_mm2": r["kc1"], "application": meta["application"],
+        "source": meta["source"], "page": meta["page"],
+    }
+
+
+def _mods(r: Dict, extra: Dict) -> Dict:
+    return {"feed_note": "hex (max chip thickness) ≈ fn", "coolant": "with cutting fluid"} | extra | (
+        {"hardness": r["hardness_note"]} if r.get("hardness_note") else {})
+
+
 def is_metric_cutting_page(text: str) -> bool:
     return "Cutting speed recommendations, metric values" in text.replace("\n", " ")
 
@@ -325,7 +409,12 @@ def _hardness(ws: List[Word], x: Optional[float]) -> Tuple[Optional[float], str]
     if x is None:
         return None, ""
     for k, w in enumerate(ws):
-        if abs(_cx(w) - x) <= 15 and re.fullmatch(r"\d+(\.\d+)?", w[4]):
+        if abs(_cx(w) - x) > 15:
+            continue
+        glued = re.fullmatch(r"(\d+)(HRC|HV)", w[4])          # e.g. "45HRC"
+        if glued:
+            return None, f"{glued.group(1)} {glued.group(2)}"
+        if re.fullmatch(r"\d+(\.\d+)?", w[4]):
             unit = ws[k + 1][4] if k + 1 < len(ws) and ws[k + 1][0] - w[2] < 8 else ""
             if unit in ("HRC", "Rm", "HV"):
                 return None, f"{w[4]} {unit}" + (" (tensile strength, MPa)" if unit == "Rm" else "")
