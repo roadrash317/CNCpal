@@ -39,6 +39,8 @@ def main() -> None:
     codes = [{"brand": BRAND, "scheme": "group", "code": c["code"], "wnr": c["wnr"], "note": "", "source": source,
               "page": None, "inferred": True, "method": "cross-brand", "confidence": "high", "accuracy": None,
               "evidence": EVIDENCE} for c in kmt]
+    # replace the whole copy, so links Kennametal's list has since dropped or corrected don't linger
+    db.table("material_codes").delete().eq("brand", BRAND).eq("method", "cross-brand").execute()
     upsert_rows(db, "material_codes", codes, ["brand", "scheme", "code", "wnr"])
     groups = fetch_all(db, "brand_material_groups", "code,name,tensile_mpa,hardness_hb,hardness_hrc,source",
                        brand="Kennametal", scheme="group")

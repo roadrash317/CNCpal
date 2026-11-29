@@ -58,8 +58,8 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
     if len(heads) <= 1:
         return _parse_endmill_table(page, source, lines, None)
     split = _split_endmill_tables(page, source, lines, heads)
-    if split[0] and not split[1]:
-        return split          # every table read under its own header and product line
+    if split[0]:
+        return split          # tables read under their own header and product line (warnings for any that weren't)
     first = _parse_endmill_table(page, source, lines, None)
     return first if first[0] else split
 
@@ -188,9 +188,9 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
                     speeds[c] = "n/a"
             if None in speeds:
                 return [], [f"{where} ({product}): row {letter}{n} is missing a speed; skipped"]
-            if ap_max and len(eng) == 1:
-                eng = [None, eng[0]]
-            side = (f"side milling ap max ae {eng[1]:g}xD" if ap_max and len(eng) == 2 else
+            if ap_max:
+                eng = [None] + eng      # no ap value printed: the first "x D" is ae
+            side = (f"side milling ap max ae {eng[1]:g}xD" if ap_max and len(eng) >= 2 else
                     f"side milling ap {eng[0]:g}xD ae {eng[1]:g}xD" if len(eng) >= 2 else "")
             for c, sp in enumerate(speeds):
                 if sp == "n/a":
@@ -217,15 +217,23 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
 def parse_kennametal(path: str, source: str) -> Tuple[List[Dict], List[str]]:
     rows: List[Dict] = []
     warnings: List[str] = []
-    product = ""
+    product, product_page = "", -1
     with pymupdf.open(path) as doc:
         for page in doc:
             t = page.get_text()
-            product = _product_heading(page) or product
+            heading = _product_heading(page)
+            if heading:
+                product, product_page = heading, page.number
             if "Group" not in t or "m/min" not in t:
                 continue
             if "SFM" in t and ("SELECT CUTTING SPEED" in t or "MULTI-FUNCTION" in t) and "Grade" in t:
-                r, w = parse_turning_speed_page(page, source, product)
+                # the product heading sits a few pages before its speed table; one further back
+                # belongs to another product, so don't carry it that far
+                fam = product if product and page.number - product_page <= MAX_PRODUCT_GAP else ""
+                r, w = parse_turning_speed_page(page, source, fam)
+                if not fam:
+                    w = [f"page {page.number + 1}: no product heading within {MAX_PRODUCT_GAP} pages; "
+                         f"rows have no tool family"] + w
             elif "Pocket" in t and "Condition" in t and "mm/r" in t:
                 r, w = parse_indexable_drill_page(page, source)
             elif "fz" in t:
@@ -246,6 +254,7 @@ def parse_kennametal(path: str, source: str) -> Tuple[List[Dict], List[str]]:
 # Multi-function pages give a Drilling and a Turning set side by side. SFM is checked against m/min.
 # ---------------------------------------------------------------------------
 KMT_GROUP_LABEL_RE = re.compile(r"^[PMKNSH]\d(?:/[PMKNSH]\d)*$")
+MAX_PRODUCT_GAP = 6     # pages between a product heading and its turning speed table
 MATERIAL_HEADINGS = {"STEEL", "STAINLESS STEEL", "CAST IRON", "NON-FERROUS MATERIALS", "HIGH-TEMP ALLOYS",
                      "HARDENED MATERIALS", "ALL MATERIALS"}
 
@@ -307,6 +316,7 @@ def parse_turning_speed_page(page: pymupdf.Page, source: str, product: str) -> T
             i = j
             continue
         groups = labels[0].split("/")
+        found = []        # (grade, operation, application, vc min, vc max, printed grade cell)
         for y2, ws2 in body:
             if all(KMT_GROUP_LABEL_RE.match(w[4]) for w in ws2):
                 continue          # the group label on a line of its own
@@ -326,17 +336,28 @@ def parse_turning_speed_page(page: pymupdf.Page, source: str, product: str) -> T
                     warnings.append(f"{where}: {desc[:40]} {gw[4]}: m/min {lo:g}-{hi:g} vs SFM {slo:g}-{shi:g} disagree; skipped")
                     continue
                 for grade in _grades(gw[4]):
-                    for g in groups:
-                        out.append({
-                            "brand": BRAND, "grade": grade, "catalog_number": "", "tool_family": product,
-                            "operation": op, "iso_group": g[0], "material_code": g, "cmc_no": "",
-                            "material": f"{g} {desc}", "hardness": "", "hardness_hb": None, "application": app,
-                            "feed_type": "fn", "values_paired": False, "dc_min_mm": None, "dc_max_mm": None,
-                            "fn_min_mm_rev": None, "fn_mid_mm_rev": None, "fn_max_mm_rev": None,
-                            "vc_at_fn_min_m_min": lo, "vc_at_fn_mid_m_min": None, "vc_at_fn_max_m_min": hi,
-                            "ap_mm": None,
-                            "modifiers": {"same_row_as": gw[4]} if "/" in gw[4] else {},
-                            "source": source, "page": page.number + 1})
+                    found.append((grade, op, app, lo, hi, gw[4]))
+        # a grade can be listed on two rows of a block ('KCP10/KCP10B' and 'KCP10B'); keep it only if
+        # both give the same speeds, since the rows would share one cutting_data key
+        speeds: Dict[Tuple[str, str], set] = {}
+        for grade, op, app, lo, hi, _ in found:
+            speeds.setdefault((grade, op), set()).add((lo, hi))
+        unclear = sorted(f"{g} ({op})" for (g, op), v in speeds.items() if len(v) > 1)
+        if unclear:
+            warnings.append(f"{where}: {desc[:40]}: {unclear} listed twice with different speeds; left out")
+        for grade, op, app, lo, hi, row_text in found:
+            if len(speeds[(grade, op)]) == 1:
+                for g in groups:
+                    out.append({
+                        "brand": BRAND, "grade": grade, "catalog_number": "", "tool_family": product,
+                        "operation": op, "iso_group": g[0], "material_code": g, "cmc_no": "",
+                        "material": f"{g} {desc}", "hardness": "", "hardness_hb": None, "application": app,
+                        "feed_type": "fn", "values_paired": False, "dc_min_mm": None, "dc_max_mm": None,
+                        "fn_min_mm_rev": None, "fn_mid_mm_rev": None, "fn_max_mm_rev": None,
+                        "vc_at_fn_min_m_min": lo, "vc_at_fn_mid_m_min": None, "vc_at_fn_max_m_min": hi,
+                        "ap_mm": None,
+                        "modifiers": {"same_row_as": row_text} if "/" in row_text else {},
+                        "source": source, "page": page.number + 1})
         i = j
     return out, warnings
 
@@ -412,7 +433,9 @@ def parse_indexable_drill_page(page: pymupdf.Page, source: str) -> Tuple[List[Di
     for letter, block in blocks:
         for _, n, cl in block:
             for y, cond, ws in cl:
-                vals = [w for w in ws if re.fullmatch(r"\d{1,4}", w[4]) and abs(w[0] - cx) > 20]
+                # not the condition, the group number (often on the U line) or the material column
+                vals = [w for w in ws if re.fullmatch(r"\d{1,4}", w[4]) and abs(w[0] - cx) > 20
+                        and abs(w[0] - gx) >= 8 and abs(w[0] - lx) >= 8]
                 feeds = [w for w in ws if FEED_RANGE_RE.match(w[4])]
                 if len(vals) != 3 or any(abs(_cx(v) - h) > 14 for v, h in zip(vals, vc_heads)) or len(feeds) != len(diams) \
                         or any(abs(_cx(f) - d[0]) > 25 for f, d in zip(feeds, diams)):

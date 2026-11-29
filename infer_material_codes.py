@@ -24,21 +24,21 @@ TARGETS = {"Sandvik Coromant": "MC", "Kennametal": "group", "Seco Tools": "SMG"}
 
 # A stable sort key per table: without ORDER BY, Postgres may return pages in a different order on
 # each request, so paging can read some rows twice and skip others.
-ORDER_BY = {"cutting_data": "id", "material_codes": "id", "materials": "wnr",
-            "brand_material_groups": "code", "brand_code_machinability": "code", "grade_fit": "grade"}
+ORDER_BY = {"cutting_data": ["id"], "material_codes": ["id"], "materials": ["wnr"],
+            "brand_material_groups": ["brand", "scheme", "code"],
+            "brand_code_machinability": ["brand", "scheme", "code"],
+            "material_machinability": ["wnr", "condition"],
+            "grade_fit": ["brand", "scheme", "code", "application", "grade"]}   # each table's primary key
 
 
 def fetch_all(db, table: str, select: str, **eq) -> List[Dict]:
     rows, start = [], 0
-    order = ORDER_BY.get(table)
     while True:
         q = db.table(table).select(select)
         for k, v in eq.items():
             q = q.eq(k, v)
-        if order:
-            q = q.order(order)
-            if table in ("brand_material_groups", "brand_code_machinability", "grade_fit"):
-                q = q.order("brand").order("scheme")
+        for col in ORDER_BY.get(table, []):
+            q = q.order(col)
         batch = q.range(start, start + 999).execute().data
         rows += batch
         if len(batch) < 1000:

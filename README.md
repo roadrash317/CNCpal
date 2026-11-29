@@ -32,7 +32,7 @@ Then compute the derived layers. Re-run both after loading new cutting data or m
 python infer_material_codes.py   # layer 1: a brand's group for materials its own list leaves out (flagged inferred)
 python machinability.py          # layer 2: machinability % and grade fit %
 ```
-- **Machinability %** (`material_machinability`, view `material_machinability_chart`): cutting speed relative to C45 / 1045 (W.-Nr. 1.0503 = 100). It is the median across brands, and each brand's value comes from comparing its groups against the reference group in the same tool context. Soft and hardened (ISO H) conditions get separate values. `spread_pct` shows how far the brands disagree.
+- **Machinability %** (`material_machinability`, view `material_machinability_chart`): cutting speed relative to C45 / 1045 (W.-Nr. 1.0503 = 100). It is the median across brands, and each brand's value comes from comparing its groups against the reference group in the same tool context. Soft and hardened (ISO H) conditions get separate values. `spread_pct` shows how far the brands disagree. WIDIA's material groups are copied from Kennametal's, so the two brands always put a material in the same group; their speeds are separate, but the median can lean toward Kennametal's grouping and `spread_pct` can understate disagreement.
 - **Grade fit %** (`grade_fit`): for each brand, material group and application, each grade's recommended speed relative to the fastest grade (best = 100). It ranks grades by speed only, not by toughness or cost.
 - Both appear in `material_cutting_data` as `machinability_pct` and `grade_fit_pct`.
 
