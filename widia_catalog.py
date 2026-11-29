@@ -107,7 +107,7 @@ def parse_turning_start_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict
     where = f"page {page.number + 1}"
     lines = [(y, [w for w in ws if 30 < w[0] < 560]) for y, ws in _lines(page)]
     lines = [(y, ws) for y, ws in lines if ws]
-    product = " ".join(w[4] for w in lines[0][1]).split("•")[0].strip() if lines else ""
+    product = " ".join(w[4] for w in lines[0][1]).replace("™", "").replace("®", "").split("•")[0].strip() if lines else ""
     heads = [i for i, (y, ws) in enumerate(lines) if [w[4] for w in ws][-1:] == ["Starting"]]
     out, warnings = [], []
     for k, hi in enumerate(heads):
