@@ -22,12 +22,23 @@ from material_family import decode
 TARGETS = {"Sandvik Coromant": "MC", "Kennametal": "group", "Seco Tools": "SMG"}
 
 
+# A stable sort key per table: without ORDER BY, Postgres may return pages in a different order on
+# each request, so paging can read some rows twice and skip others.
+ORDER_BY = {"cutting_data": ["id"], "material_codes": ["id"], "materials": ["wnr"],
+            "brand_material_groups": ["brand", "scheme", "code"],
+            "brand_code_machinability": ["brand", "scheme", "code"],
+            "material_machinability": ["wnr", "condition"],
+            "grade_fit": ["brand", "scheme", "code", "application", "grade"]}   # each table's primary key
+
+
 def fetch_all(db, table: str, select: str, **eq) -> List[Dict]:
     rows, start = [], 0
     while True:
         q = db.table(table).select(select)
         for k, v in eq.items():
             q = q.eq(k, v)
+        for col in ORDER_BY.get(table, []):
+            q = q.order(col)
         batch = q.range(start, start + 999).execute().data
         rows += batch
         if len(batch) < 1000:
@@ -125,7 +136,8 @@ def main() -> None:
     print(f"{len(rows)} inferred codes; families: {dict(collections.Counter(family.values()).most_common(6))} ...")
     if dry:
         return
-    db.table("material_codes").delete().eq("inferred", True).execute()
+    # only this script's own rows: other inferred rows (e.g. WIDIA's, from load_widia.py) stay
+    db.table("material_codes").delete().eq("inferred", True).in_("brand", list(TARGETS)).execute()
     upsert_rows(db, "material_codes", rows, ["brand", "scheme", "code", "wnr"])
     upsert_rows(db, "materials", [m | {"family": family[m["wnr"]]} for m in
                                   fetch_all(db, "materials", "wnr,din_en,aisi_sae,uns,jis,bs,ss,afnor,uni,une,names,search_text")],
