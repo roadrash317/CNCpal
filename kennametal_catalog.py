@@ -187,6 +187,8 @@ def parse_kennametal(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                 continue
             if "SFM" in t and ("SELECT CUTTING SPEED" in t or "MULTI-FUNCTION" in t) and "Grade" in t:
                 r, w = parse_turning_speed_page(page, source, product)
+            elif "Pocket" in t and "Condition" in t and "mm/r" in t:
+                r, w = parse_indexable_drill_page(page, source)
             elif "fz" in t:
                 r, w = parse_endmill_page(page, source)
             elif "Recommended Feed Rate" in t and "mm/r" in t:
@@ -304,6 +306,99 @@ def _product_heading(page: pymupdf.Page) -> str:
     ls = _lines(page)
     t = " ".join(w[4] for w in ls[0][1]).strip() if ls else ""
     return "" if t.upper() in MATERIAL_HEADINGS or not t.isupper() and not t.startswith("TopSwiss") else t
+
+
+# ---------------------------------------------------------------------------
+# Indexable drills (Drill Fix DFR/DFSP/DFT, HTS): per material group and cutting condition
+# (S stable / U unstable / I interrupted) a vc min / starting value / max, a feed range per drill-size
+# column, and the outboard (O) and inboard (I) insert geometry + grade printed above and below it.
+# ---------------------------------------------------------------------------
+PMKNSH = "PMKNSH"
+CONDITIONS = {"S": "stable", "U": "unstable", "I": "interrupted"}
+DRANGE_RE = re.compile(r"^(\d+(?:,\d+)?)-(\d+(?:,\d+)?)mm$")
+
+
+def parse_indexable_drill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    lines = [(y, [w for w in ws if 30 < w[0] < 560]) for y, ws in _lines(page)]    # drop the margin tab text
+    lines = [(y, ws) for y, ws in lines if ws]
+    where = f"page {page.number + 1}"
+    series_, product = _title(lines)
+    find = lambda word: next((w for y, ws in lines for w in ws if w[4] == word), None)
+    cond_h, pocket_h, group_h, mat_h = find("Condition"), find("Pocket"), find("Group"), find("Material")
+    dline = next(((y, ws) for y, ws in lines if any(DRANGE_RE.match(w[4]) for w in ws) and "min" in [w[4] for w in ws]), None)
+    if not all((cond_h, pocket_h, group_h, mat_h, dline)):
+        return [], [f"{where} ({product}): indexable drill header not recognised; skipped"]
+    cx, px, gx, lx = cond_h[0], pocket_h[0], group_h[0], mat_h[0]
+    diams = [(_cx(w), tuple(num(v) for v in DRANGE_RE.match(w[4]).groups())) for w in dline[1] if DRANGE_RE.match(w[4])]
+    vc_heads = [_cx(w) for w in dline[1] if w[4] in ("min", "Value", "max")]
+    # drill series above each diameter column ("DFR02...", "DFT03")
+    above = [(y, ws) for y, ws in lines if dline[0] - 14 < y < dline[0]]
+    series = []
+    for dx, _ in diams:
+        s_ = [w[4].rstrip(".") for y, ws in above for w in ws if re.match(r"^[A-Z]{2,4}\d{2}", w[4]) and abs(_cx(w) - dx) < 22]
+        series.append(s_[0] if len(s_) == 1 else "")
+    if len(vc_heads) != 3 or not diams:
+        return [], [f"{where} ({product}): speed / diameter columns not recognised; skipped"]
+    body = [(y, ws) for y, ws in lines if y > dline[0] + 4]
+    pockets = [(y, ws[0][4], [w[4] for w in ws[1:]]) for y, ws in body
+               if ws and ws[0][4] in ("O", "I") and abs(ws[0][0] - px) < 8 and len(ws) == 3]
+    conds, letters, numbers = [], [], []
+    for y, ws in body:
+        for w in ws:
+            if w[4] in PMKNSH and len(w[4]) == 1 and abs(w[0] - lx) < 8:
+                letters.append((y, w[4]))
+            elif re.fullmatch(r"\d", w[4]) and abs(w[0] - gx) < 8:
+                numbers.append((y, int(w[4])))
+        c = next((w for w in ws if w[4] in CONDITIONS and abs(w[0] - cx) < 8), None)
+        if c and "mm/r" in [w[4] for w in ws]:
+            conds.append((y, c[4], ws))
+    # groups of conditions: a new group starts at S (or when a condition repeats)
+    clusters: List[List] = []
+    for c in conds:
+        if not clusters or c[1] == "S" or c[1] in [x[1] for x in clusters[-1]]:
+            clusters.append([])
+        clusters[-1].append(c)
+    rows = []
+    for cl in clusters:
+        top, bottom = cl[0][0] - 6, cl[-1][0] + 6
+        ns = [n for y, n in numbers if top <= y <= bottom]
+        if len(ns) != 1:
+            return [], [f"{where} ({product}): a condition block has group numbers {ns}; skipped"]
+        rows.append((cl[0][0], ns[0], cl))
+    try:
+        blocks = _letter_blocks(rows, letters, where, product)
+    except ValueError as e:
+        return [], [f"{e}; skipped"]
+    out = []
+    for letter, block in blocks:
+        for _, n, cl in block:
+            for y, cond, ws in cl:
+                vals = [w for w in ws if re.fullmatch(r"\d{1,4}", w[4]) and abs(w[0] - cx) > 20]
+                feeds = [w for w in ws if FEED_RANGE_RE.match(w[4])]
+                if len(vals) != 3 or any(abs(_cx(v) - h) > 14 for v, h in zip(vals, vc_heads)) or len(feeds) != len(diams) \
+                        or any(abs(_cx(f) - d[0]) > 25 for f, d in zip(feeds, diams)):
+                    return [], [f"{where} ({product}): row {letter}{n} {cond} doesn't fit the columns; skipped"]
+                near = {p: (g, gr) for py, p, (g, gr) in pockets if abs(py - y) < 9}
+                if set(near) != {"O", "I"}:
+                    return [], [f"{where} ({product}): row {letter}{n} {cond} has inserts {sorted(near)}; skipped"]
+                vmin, vstart, vmax = (float(v[4]) for v in vals)
+                for (dx, (d0, d1)), f, ser in zip(diams, feeds, series):
+                    a, b = (num(x) for x in FEED_RANGE_RE.match(f[4]).groups())
+                    out.append({
+                        "brand": BRAND, "grade": near["O"][1], "catalog_number": ser, "tool_family": product or series_,
+                        "operation": f"{CONDITIONS[cond]} cutting conditions; outboard {near['O'][0]} {near['O'][1]}, "
+                                     f"inboard {near['I'][0]} {near['I'][1]}",
+                        "iso_group": letter, "material_code": f"{letter}{n}", "cmc_no": "", "material": f"Kennametal {letter}{n}",
+                        "hardness": "", "hardness_hb": None, "application": "DRILLING",
+                        "feed_type": "fn", "values_paired": False, "dc_min_mm": d0, "dc_max_mm": d1,
+                        "fn_min_mm_rev": a, "fn_mid_mm_rev": None, "fn_max_mm_rev": b,
+                        "vc_at_fn_min_m_min": vmin, "vc_at_fn_mid_m_min": vstart, "vc_at_fn_max_m_min": vmax,
+                        "modifiers": {"condition": CONDITIONS[cond],
+                                      "outboard_insert": {"geometry": near["O"][0], "grade": near["O"][1]},
+                                      "inboard_insert": {"geometry": near["I"][0], "grade": near["I"][1]},
+                                      "speed_note": "min / starting value / max"},
+                        "source": source, "page": page.number + 1})
+    return out, []
 
 
 # ---------------------------------------------------------------------------
