@@ -149,11 +149,16 @@ def parse_kennametal_xref(path: str, source: str) -> Tuple[List[Dict], List[Dict
             for y, ws in lines:
                 texts = [w[4] for w in ws]
                 # section heading: "P3 Alloy Steels and Tool Steels Content: ... Tensile Strength ... Hardness ..."
-                if len(ws) > 3 and KMT_GROUP_RE.match(texts[0]) and any(t.startswith("Tensile") or t == "Content:" for t in texts):
+                # (some headings carry no ranges: "N1 Wrought Aluminium", "H1 Hardened Materials Hardness (HRC): 44-48";
+                # a listing row can also start with an AISI name like "S7", but it always holds a W.-Nr.)
+                if len(ws) >= 2 and KMT_GROUP_RE.match(texts[0]) and re.match(r"^\(?[A-Z][A-Za-z,()\-]*$", texts[1]) \
+                        and not all_wnrs(" ".join(texts)):
                     group = texts[0]
                     line = " ".join(texts[1:])
                     g = groups.setdefault(group, {"brand": "Kennametal", "scheme": "group", "code": group})
-                    g["name"] = re.split(r"\s+(Content:|Tensile)", line)[0]
+                    if texts[1] == "(continued)":
+                        continue
+                    g["name"] = re.split(r"\s+(Content:|Tensile|Hardness)", line)[0]
                     m = re.search(r"RM \(MPa\)\*?:\s*([<>\d.\-–]+)", line)
                     g["tensile_mpa"] = m.group(1) if m else g.get("tensile_mpa", "")
                     m = re.search(r"\(HB\):\s*([<>\d.\-–]+)", line)

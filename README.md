@@ -27,6 +27,15 @@ Each brand groups workpiece materials its own way (Sandvik MC/CMC codes, Kenname
 python load_materials.py --sandvik sandvik_turning.pdf --kennametal kennametal_vol2.pdf --seco seco_turning.pdf
 ```
 
+Then compute the derived layers. Re-run both after loading new cutting data or materials:
+```bash
+python infer_material_codes.py   # layer 1: a brand's group for materials its own list leaves out (flagged inferred)
+python machinability.py          # layer 2: machinability % and grade fit %
+```
+- **Machinability %** (`material_machinability`, view `material_machinability_chart`): cutting speed relative to C45 / 1045 (W.-Nr. 1.0503 = 100). It is the median across brands, and each brand's value comes from comparing its groups against the reference group in the same tool context. Soft and hardened (ISO H) conditions get separate values. `spread_pct` shows how far the brands disagree.
+- **Grade fit %** (`grade_fit`): for each brand, material group and application, each grade's recommended speed relative to the fastest grade (best = 100). It ranks grades by speed only, not by toughness or cost.
+- Both appear in `material_cutting_data` as `machinability_pct` and `grade_fit_pct`.
+
 ## Setup
 ```bash
 cp .env.example .env   # fill in SUPABASE_KEY (and OPENAI_API_KEY for ingest.py)
