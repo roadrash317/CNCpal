@@ -224,6 +224,11 @@ def parse_kennametal(path: str, source: str) -> Tuple[List[Dict], List[str]]:
             heading = _product_heading(page)
             if heading:
                 product, product_page = heading, page.number
+            # turning speed tables end a STEP 1 / 2 / 3 sequence whose STEP 2 page names the insert
+            # family ("Negative Insert Geometry"); the last page heading may be a different product
+            step = re.search(r"STEP 2\s*-\s*SELECT GRADE.*?\b([A-Z][\w-]*) Insert Geometry", t, re.S)
+            if step:
+                product, product_page = f"{step.group(1).upper()} INSERTS", page.number
             if "Group" not in t or "m/min" not in t:
                 continue
             if "SFM" in t and ("SELECT CUTTING SPEED" in t or "MULTI-FUNCTION" in t) and "Grade" in t:
