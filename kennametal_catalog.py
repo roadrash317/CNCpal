@@ -45,15 +45,43 @@ def _title(lines) -> Tuple[str, str]:
     return series, product
 
 
+def _is_endmill_header(ws) -> bool:
+    return {"Group", "ap", "ae"} <= {w[4] for w in ws} and "mm" in [w[4] for w in ws]
+
+
 def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    """A page can hold more than one table (e.g. HARVI II Trochoidal at ae 10 % and ae 5 % of D1); each
+    starts at its own '... • ... ' product line above its header."""
     lines = _lines(page)
+    first = _parse_endmill_table(page, source, lines, None)
+    heads = [i for i, (y, ws) in enumerate(lines) if _is_endmill_header(ws)]
+    if first[0] or len(heads) <= 1:
+        return first
+    # the whole-page reading failed: try one table per header
+    starts = []
+    for h in heads:
+        t = max((i for i in range(h) if 50 < lines[i][0] and "•" in " ".join(w[4] for w in lines[i][1])
+                 and lines[h][0] - lines[i][0] < 140), default=None)
+        if t is None:
+            return [], [f"page {page.number + 1}: {len(heads)} end mill tables but no product line above one; skipped"]
+        starts.append(t)
+    out, warnings = [], []
+    series, _ = _title(lines)
+    for k, t in enumerate(starts):
+        part = lines[t:starts[k + 1]] if k + 1 < len(starts) else lines[t:]
+        prod = " ".join(p.strip() for p in _printable(" ".join(w[4] for w in lines[t][1]).replace("®", "").replace("™", "")).split("•") if p.strip())
+        r, w = _parse_endmill_table(page, source, part, (series, prod))
+        out, warnings = out + r, warnings + w
+    return out, warnings
+
+
+def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple[List[Dict], List[str]]:
     where = f"page {page.number + 1}"
-    hdr = next(((i, y, ws) for i, (y, ws) in enumerate(lines)
-                if {"Group", "ap", "ae"} <= {w[4] for w in ws} and "mm" in [w[4] for w in ws]), None)
+    hdr = next(((i, y, ws) for i, (y, ws) in enumerate(lines) if _is_endmill_header(ws)), None)
     if not hdr:
         return [], []
     hi, hy, hws = hdr
-    series, product = _title(lines)
+    series, product = title or _title(lines)
     # vc column groups: each "min" ... "max" pair; diameters follow "mm"
     mins = [w for w in hws if w[4].lower() == "min"]
     maxs = [w for w in hws if w[4].lower() == "max"]
@@ -89,7 +117,7 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
         for w in ws:
             if len(w[4]) == 1 and w[4] in "PMKNSH" and 20 < w[0] < 66:
                 letters.append((y, w[4]))
-        nw = next((w for w in ws if 60 < w[0] < 80 and re.fullmatch(r"\d", w[4])), None)
+        nw = next((w for w in ws if 60 < w[0] < 82 and re.fullmatch(r"\d", w[4])), None)
         if not nw or "fz" not in texts:
             continue
         rows.append((y, int(nw[4]), ws))
@@ -114,7 +142,7 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
         for y, n, ws in block:
             texts = ["fz" if w[4] == "Fz" else w[4] for w in ws]
             k = texts.index("fz")
-            ap_max = "ap max" in " ".join(texts[:k])     # "ap max, 0,4 x D": full flute length, only ae given
+            ap_max = "ap max" in " ".join(texts[:k]).replace("Ap max", "ap max")     # "ap max, 0,4 x D": full flute length, only ae given
             fz_words = [w for w in ws[k + 1:] if re.fullmatch(NUM, w[4])]
             if len(fz_words) != len(diams):
                 return [], [f"{where} ({product}): row {letter}{n} has {len(fz_words)} fz values for {len(diams)} diameters; skipped"]
