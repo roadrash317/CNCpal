@@ -55,8 +55,8 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
     hi, hy, hws = hdr
     series, product = _title(lines)
     # vc column groups: each "min" ... "max" pair; diameters follow "mm"
-    mins = [w for w in hws if w[4] == "min"]
-    maxs = [w for w in hws if w[4] == "max"]
+    mins = [w for w in hws if w[4].lower() == "min"]
+    maxs = [w for w in hws if w[4].lower() == "max"]
     mm_x = next(w[2] for w in hws if w[4] == "mm")
     diams = [(_cx(w), num(w[4])) for w in hws if w[0] > mm_x and re.fullmatch(NUM, w[4])]
     if not mins or len(mins) != len(maxs) or not diams:
@@ -83,7 +83,7 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
     rows = []
     letters = []   # (y, letter) of the centred ISO letters
     for y, ws in lines[hi + 1:]:
-        texts = [w[4] for w in ws]
+        texts = ["fz" if w[4] == "Fz" else w[4] for w in ws]
         if texts and texts[0] in ("NOTE:",) or y > 780:
             break
         for w in ws:
@@ -112,8 +112,9 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             return [], [f"{where} ({product}): block of rows {block[0][1]}-{block[-1][1]} has letters {sorted(ls)}; skipped"]
         letter = ls.pop()
         for y, n, ws in block:
-            texts = [w[4] for w in ws]
+            texts = ["fz" if w[4] == "Fz" else w[4] for w in ws]
             k = texts.index("fz")
+            ap_max = "ap max" in " ".join(texts[:k])     # "ap max, 0,4 x D": full flute length, only ae given
             fz_words = [w for w in ws[k + 1:] if re.fullmatch(NUM, w[4])]
             if len(fz_words) != len(diams):
                 return [], [f"{where} ({product}): row {letter}{n} has {len(fz_words)} fz values for {len(diams)} diameters; skipped"]
@@ -148,7 +149,10 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                     speeds[c] = "n/a"
             if None in speeds:
                 return [], [f"{where} ({product}): row {letter}{n} is missing a speed; skipped"]
-            side = f"side milling ap {eng[0]:g}xD ae {eng[1]:g}xD" if len(eng) >= 2 else ""
+            if ap_max and len(eng) == 1:
+                eng = [None, eng[0]]
+            side = (f"side milling ap max ae {eng[1]:g}xD" if ap_max and len(eng) == 2 else
+                    f"side milling ap {eng[0]:g}xD ae {eng[1]:g}xD" if len(eng) >= 2 else "")
             for c, sp in enumerate(speeds):
                 if sp == "n/a":
                     continue
@@ -174,12 +178,16 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
 def parse_kennametal(path: str, source: str) -> Tuple[List[Dict], List[str]]:
     rows: List[Dict] = []
     warnings: List[str] = []
+    product = ""
     with pymupdf.open(path) as doc:
         for page in doc:
             t = page.get_text()
+            product = _product_heading(page) or product
             if "Group" not in t or "m/min" not in t:
                 continue
-            if "fz" in t:
+            if "SFM" in t and ("SELECT CUTTING SPEED" in t or "MULTI-FUNCTION" in t) and "Grade" in t:
+                r, w = parse_turning_speed_page(page, source, product)
+            elif "fz" in t:
                 r, w = parse_endmill_page(page, source)
             elif "Recommended Feed Rate" in t and "mm/r" in t:
                 r, w = parse_solid_drill_page(page, source)
@@ -188,6 +196,114 @@ def parse_kennametal(path: str, source: str) -> Tuple[List[Dict], List[str]]:
             rows += r
             warnings += w
     return rows, warnings
+
+
+# ---------------------------------------------------------------------------
+# Turning: "SELECT CUTTING SPEED" / "DRILLING & TURNING MULTI-FUNCTION" pages. Blocks headed
+# "<group description> m/min SFM", then "Material Group Grade MIN MAX MIN MAX", one row per grade
+# (equivalent grades joined by "/"), the Kennametal group label (P0/P1, P2) on one of the block's rows.
+# Multi-function pages give a Drilling and a Turning set side by side. SFM is checked against m/min.
+# ---------------------------------------------------------------------------
+KMT_GROUP_LABEL_RE = re.compile(r"^[PMKNSH]\d(?:/[PMKNSH]\d)*$")
+MATERIAL_HEADINGS = {"STEEL", "STAINLESS STEEL", "CAST IRON", "NON-FERROUS MATERIALS", "HIGH-TEMP ALLOYS",
+                     "HARDENED MATERIALS", "ALL MATERIALS"}
+
+
+def _grades(t: str) -> Optional[List[str]]:
+    gs = t.split("/")
+    return gs if all(GRADE_RE.match(g) for g in gs) else None
+
+
+def _join_slashes(ws: List[Word]) -> List[Word]:
+    """'KBK45/' 'KB1340' -> 'KBK45/KB1340' (a grade list that wrapped at a slash)."""
+    out: List[Word] = []
+    for w in ws:
+        if out and out[-1][4].endswith("/"):
+            p = out.pop()
+            w = (p[0], p[1], w[2], w[3], p[4] + w[4]) + tuple(w[5:])
+        out.append(w)
+    return out
+
+
+def _sfm_ok(m: float, s: float) -> bool:
+    return abs(m * 3.28084 - s) <= max(0.07 * s, 20)
+
+
+def parse_turning_speed_page(page: pymupdf.Page, source: str, product: str) -> Tuple[List[Dict], List[str]]:
+    where = f"page {page.number + 1}"
+    lines = [(y, [w for w in ws if w[0] > 40]) for y, ws in _lines(page)]
+    lines = [(y, ws) for y, ws in lines if ws]
+    sets = None          # names of the m/min-SFM sets, left to right (Drilling / Turning)
+    for y, ws in lines[:8]:
+        t = [w[4] for w in ws]
+        if t == ["Drilling", "Turning"]:
+            sets = [("drilling", "DRILLING"), ("turning", "GENERAL TURNING")]
+    out, warnings = [], []
+    i = 0
+    while i < len(lines):
+        y, ws = lines[i]
+        texts = [w[4] for w in ws]
+        if "m/min" not in texts or "SFM" not in texts or i + 1 >= len(lines) or [w[4] for w in lines[i + 1][1]][:3] != ["Material", "Group", "Grade"]:
+            i += 1
+            continue
+        desc = " ".join(t for t in texts if t not in ("m/min", "SFM"))
+        mm_x = [_cx(w) for w in ws if w[4] == "m/min"]
+        sfm_x = [_cx(w) for w in ws if w[4] == "SFM"]
+        cols = [w for w in lines[i + 1][1] if w[4] in ("MIN", "MAX")]
+        if len(cols) != 4 * len(mm_x) or len(sfm_x) != len(mm_x):
+            warnings.append(f"{where}: {desc[:40]}: speed columns not recognised; block skipped")
+            i += 1
+            continue
+        names = sets if sets and len(sets) == len(mm_x) else [("turning", "GENERAL TURNING")] * len(mm_x)
+        body, j = [], i + 2
+        while j < len(lines) and "m/min" not in [w[4] for w in lines[j][1]] \
+                and any(_grades(w[4]) or KMT_GROUP_LABEL_RE.match(w[4]) for w in _join_slashes(lines[j][1])):
+            body.append((lines[j][0], _join_slashes(lines[j][1])))
+            j += 1
+        labels = [w[4] for y2, ws2 in body for w in ws2 if KMT_GROUP_LABEL_RE.match(w[4])]
+        if len(labels) != 1:
+            warnings.append(f"{where}: {desc[:40]}: {len(labels)} group labels in block; skipped")
+            i = j
+            continue
+        groups = labels[0].split("/")
+        for y2, ws2 in body:
+            if all(KMT_GROUP_LABEL_RE.match(w[4]) for w in ws2):
+                continue          # the group label on a line of its own
+            gw = next((w for w in ws2 if _grades(w[4])), None)
+            vals = [w for w in ws2 if re.match(r"^\d{1,4}$", w[4]) or w[4] == "*"]   # * = not for this set
+            if gw is None or len(vals) != len(cols):
+                warnings.append(f"{where}: {desc[:40]}: row {' '.join(w[4] for w in ws2)[:40]!r} doesn't fill the columns; skipped")
+                continue
+            if any(abs(_cx(v) - _cx(c)) > 15 for v, c in zip(vals, cols) if v[4] != "*"):
+                warnings.append(f"{where}: {desc[:40]} {gw[4]}: value outside its column; skipped")
+                continue
+            for k, (op, app) in enumerate(names):
+                if any(v[4] == "*" for v in vals[4 * k:4 * k + 4]):
+                    continue
+                lo, hi, slo, shi = (float(v[4]) for v in vals[4 * k:4 * k + 4])
+                if not (_sfm_ok(lo, slo) and _sfm_ok(hi, shi)):
+                    warnings.append(f"{where}: {desc[:40]} {gw[4]}: m/min {lo:g}-{hi:g} vs SFM {slo:g}-{shi:g} disagree; skipped")
+                    continue
+                for grade in _grades(gw[4]):
+                    for g in groups:
+                        out.append({
+                            "brand": BRAND, "grade": grade, "catalog_number": "", "tool_family": product,
+                            "operation": op, "iso_group": g[0], "material_code": g, "cmc_no": "",
+                            "material": f"{g} {desc}", "hardness": "", "hardness_hb": None, "application": app,
+                            "feed_type": "fn", "values_paired": False, "dc_min_mm": None, "dc_max_mm": None,
+                            "fn_min_mm_rev": None, "fn_mid_mm_rev": None, "fn_max_mm_rev": None,
+                            "vc_at_fn_min_m_min": lo, "vc_at_fn_mid_m_min": None, "vc_at_fn_max_m_min": hi,
+                            "ap_mm": None,
+                            "modifiers": {"same_row_as": gw[4]} if "/" in gw[4] else {},
+                            "source": source, "page": page.number + 1})
+        i = j
+    return out, warnings
+
+
+def _product_heading(page: pymupdf.Page) -> str:
+    ls = _lines(page)
+    t = " ".join(w[4] for w in ls[0][1]).strip() if ls else ""
+    return "" if t.upper() in MATERIAL_HEADINGS or not t.isupper() and not t.startswith("TopSwiss") else t
 
 
 # ---------------------------------------------------------------------------
