@@ -268,7 +268,7 @@ def parse_speed_by_grade_page(page: pymupdf.Page, source: str) -> Tuple[List[Dic
 # Cells may be split over two or three lines ("0,08" over "-0,15"), so cells are rebuilt from words
 # whose x extents overlap within the row's band of lines.
 # ---------------------------------------------------------------------------
-FRANGE_RE = re.compile(r"^(\d+[.,]\d+)-(\d+[.,]\d+)$")
+FRANGE_RE = re.compile(r"^(\d*[.,]\d+)-(\d*[.,]\d+)$")   # inch pages drop the leading 0 (".004-.006")
 VC_RE = re.compile(r"^(\d{1,4})(?:\((\d{1,4})-(\d{1,4})\))?$")
 
 
@@ -444,6 +444,55 @@ def _twin_speeds(page: pymupdf.Page) -> Dict[Tuple[str, str], float]:
     return out
 
 
+def _sream_table(page: pymupdf.Page, unit: str):
+    """S-Ream Core: 'f ∅ < 3 mm', 'f ∅ > 3 mm' (z=3, z=4), 'vc ∅ < 3 mm', 'vc ∅ > 3 mm' for one grade."""
+    t = _reaming_table(page, unit)
+    if not t:
+        return None
+    lab, grades, gx0, sub, rows = t
+    out = {}
+    for smg, band in rows:
+        fc = [c for c in _cells(band) if FRANGE_RE.match(c[2]) and c[1] < gx0]
+        vc = _vc_cells(band, max(c[1] for c in fc) + 8) if fc else []    # both speed columns sit right of the feeds
+        out[smg] = (fc, vc, grades)
+    return sub, out
+
+
+def parse_sream_page(page: pymupdf.Page, source: str, twin: Optional[pymupdf.Page]) -> Tuple[List[Dict], List[str]]:
+    where = f"page {page.number + 1}"
+    m, i = _sream_table(page, "metric"), (_sream_table(twin, "inch") if twin is not None else None)
+    if not m or not i:
+        return [], [f"{where}: S-Ream Core table or its inch twin not found; skipped"]
+    sub, rows = m
+    reamer = _reamer_name(page)
+    out, warnings = [], []
+    for smg, (fc, vc, grades) in rows.items():
+        iv = i[1].get(smg, ([], [], []))[1]
+        if len(fc) != 4 or len(vc) != 2 or len(grades) != 1 or len(iv) != 2:
+            warnings.append(f"{where}: {reamer} {smg}: expected ap, 3 feeds and 2 speeds; row skipped")
+            continue
+        grade = grades[0][1]
+        zl = [re.sub(r"\s", "", c[2]) for c in sub if c[2].startswith("z=")]
+        sides = [((None, 3.0), [("", fc[1])], vc[0], iv[0]),
+                 ((3.0, None), list(zip(zl if len(zl) == 2 else ["", ""], fc[2:])), vc[1], iv[1])]
+        for dc, feeds, v, s in sides:
+            mm = VC_RE.match(v[2])
+            ss = VC_RE.match(s[2])
+            if not mm or not ss or not _sfm_ok(float(mm.group(1)), float(ss.group(1))):
+                warnings.append(f"{where}: {reamer} {smg}: {v[2]} m/min vs {s[2]} sfm disagree; skipped")
+                continue
+            mid = float(mm.group(1))
+            lo, hi = (float(mm.group(2)), float(mm.group(3))) if mm.group(2) else (None, None)
+            for zlab, f in feeds:
+                a, b = (num(x) for x in FRANGE_RE.match(f[2]).groups())
+                side = "Ø < 3 mm" if dc[1] else "Ø > 3 mm"
+                row = _row(reamer, grade, "Reaming", f"reaming, {side}" + (f", {zlab}" if zlab else ""), smg, "REAMING",
+                           dc, None, (lo, mid, hi), {"ap_mm": fc[0][2]}, source, page.number + 1)
+                row["fn_min_mm_rev"], row["fn_max_mm_rev"] = a, b
+                out.append(row)
+    return out, warnings
+
+
 def parse_seco_holemaking(path: str, source: str) -> Tuple[List[Dict], List[str]]:
     rows: List[Dict] = []
     warnings: List[str] = []
@@ -456,6 +505,9 @@ def parse_seco_holemaking(path: str, source: str) -> Tuple[List[Dict], List[str]
                 r, w = parse_boring_speed_pages(page, doc[page.number + 1], source)
             elif "Cutting speed" in t and "sf/min" in t:
                 r, w = parse_speed_by_grade_page(page, source)
+            elif "S-Ream Core" in t and re.search(r"Cutting data [-–] .*metric", t):
+                twin = doc[page.number + 1] if page.number + 1 < doc.page_count else None
+                r, w = parse_sream_page(page, source, twin)
             elif re.search(r"Cutting data [-–] .*metric", t) and "ap" in t and "vc" in t:
                 smgs = _smg_list(page)
                 twin = next((doc[i] for i in range(page.number, min(page.number + 4, doc.page_count))
