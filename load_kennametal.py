@@ -1,4 +1,4 @@
-"""Load Kennametal cutting data (solid end mills, solid carbide drills) into cutting_data.
+"""Load Kennametal cutting data (end mills, drills, turning and grooving / threading starting speeds) into cutting_data.
 
 Usage: python load_kennametal.py catalog.pdf "Catalog name" [--dry-run]
 
@@ -11,6 +11,7 @@ import sys
 
 from cncpal_common import CUTTING_DATA_KEY, check_cutting_row, get_supabase, upsert_rows
 from kennametal_catalog import parse_kennametal
+from kennametal_starting import parse_kennametal_starting
 from material_xref import parse_kennametal_xref
 
 
@@ -20,6 +21,9 @@ def main() -> None:
         raise SystemExit('Usage: python load_kennametal.py catalog.pdf "Catalog name" [--dry-run]')
     path, source = args
     rows, warnings = parse_kennametal(path, source)
+    # starting-speed tables (Vol. 1 Turning: "Starting Conditions", grooving and threading speeds)
+    r, w = parse_kennametal_starting(path, source)
+    rows, warnings = rows + r, warnings + w
     _, _, groups, _ = parse_kennametal_xref(path, source)
     names = {g["code"]: g.get("name", "") for g in groups}
     for r in rows:
