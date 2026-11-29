@@ -88,9 +88,10 @@ def check_cutting_row(row: Dict[str, Any]) -> Optional[str]:
         # Speeds at min -> mid -> max feed should fall gently; a sudden drop is usually a misprint
         # (e.g. "385-315-20" where the neighbouring rows read ~205).
         # Two-value ranges span the whole feed range (often 10x), so they may fall further.
+        # Small rises happen in real tables (Seco cast iron: 455 / 470 / 460), so allow up to 15 %.
         min_step = 0.4 if len(vcs) == 3 else 0.25
         for a, b in zip(vcs, vcs[1:]):
-            if b > a * 1.05 or b < a * min_step:
+            if b > a * 1.15 or b < a * min_step:
                 return f"speeds don't fall smoothly with feed: {vcs}"
     else:
         # Independent min / recommended / max (drilling): must be in order and not absurdly wide.
