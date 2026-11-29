@@ -16,7 +16,8 @@ Grade fit % (best grade = 100)
   contexts, rescaled so the best grade for that group and application (turning, milling, ...) is 100. It ranks grades by the
   speed the brand recommends them at; it says nothing about toughness or price.
 
-Only catalog-listed codes are used (no inferred ones), so every number traces back to printed speeds.
+Only catalog-listed codes are used (no inferred ones), so every number traces back to printed speeds;
+WIDIA's codes, copied from Kennametal's identical group system, are the one exception.
 
 Usage: python machinability.py [--dry-run]
 """
@@ -30,7 +31,7 @@ from infer_material_codes import fetch_all
 
 REFERENCE_WNR = "1.0503"
 MIN_COMPARISONS = 10
-SCHEMES = {"Kennametal": "group", "Seco Tools": "SMG"}
+SCHEMES = {"Kennametal": "group", "Seco Tools": "SMG", "Widia": "group"}
 
 Code = Tuple[str, str, str]   # (brand, scheme, code)
 
@@ -156,10 +157,10 @@ def main() -> None:
     fields = ",".join(("grade", "material_code", "cmc_no", "vc_at_fn_min_m_min", "vc_at_fn_mid_m_min",
                        "vc_at_fn_max_m_min") + TOOL + FEEDS)
     cutting = fetch_all(db, "cutting_data", fields)
-    try:
-        codes = fetch_all(db, "material_codes", "brand,scheme,code,wnr", inferred=False)
-    except Exception:
-        codes = fetch_all(db, "material_codes", "brand,scheme,code,wnr")
+    codes = fetch_all(db, "material_codes", "brand,scheme,code,wnr", inferred=False)
+    # WIDIA prints no material list but uses Kennametal's groups verbatim; its codes are copied from
+    # Kennametal's list (see load_widia.py), so they count like catalog codes here
+    codes += fetch_all(db, "material_codes", "brand,scheme,code,wnr", brand="Widia")
     code_rows, mat_rows, fit_rows = compute(cutting, codes)
     print(f"{len(cutting)} cutting rows -> {len(code_rows)} group indices, {len(mat_rows)} material values "
           f"({sum(r['condition'] == 'hardened' for r in mat_rows)} hardened), {len(fit_rows)} grade fits")

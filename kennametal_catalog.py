@@ -22,7 +22,8 @@ from sandvik_catalog import Word, _cx, _lines
 
 BRAND = "Kennametal"
 NUM = r"\d+(?:,\d+)?"
-GRADE_RE = re.compile(r"^(?:K[A-Z]{0,4}\d{1,4}[A-Z]{0,2}\d*|WP\d+\w*|WU\d+\w*|THM\w*)$")
+GRADE_RE = re.compile(r"^(?:K[A-Z]{0,4}\d{1,4}[A-Z]{0,2}\d*|W[PUSKM]\d+\w*|THM\w*)$")   # Kennametal K..; WIDIA WP/WU/WS/WK/WM..
+COATINGS = ("Uncoated", "TiAlN", "AlTiN", "TiCN", "TiN", "ZrN", "AlCrN")
 
 
 def _printable(t: str) -> str:
@@ -53,15 +54,21 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
     """A page can hold more than one table (e.g. HARVI II Trochoidal at ae 10 % and ae 5 % of D1); each
     starts at its own '... • ... ' product line above its header."""
     lines = _lines(page)
-    first = _parse_endmill_table(page, source, lines, None)
     heads = [i for i, (y, ws) in enumerate(lines) if _is_endmill_header(ws)]
-    if first[0] or len(heads) <= 1:
-        return first
-    # the whole-page reading failed: try one table per header
+    if len(heads) <= 1:
+        return _parse_endmill_table(page, source, lines, None)
+    split = _split_endmill_tables(page, source, lines, heads)
+    if split[0] and not split[1]:
+        return split          # every table read under its own header and product line
+    first = _parse_endmill_table(page, source, lines, None)
+    return first if first[0] else split
+
+
+def _split_endmill_tables(page: pymupdf.Page, source: str, lines, heads) -> Tuple[List[Dict], List[str]]:
     starts = []
     for h in heads:
         t = max((i for i in range(h) if 50 < lines[i][0] and "•" in " ".join(w[4] for w in lines[i][1])
-                 and lines[h][0] - lines[i][0] < 140), default=None)
+                 and lines[h][0] - lines[i][0] < 200), default=None)
         if t is None:
             return [], [f"page {page.number + 1}: {len(heads)} end mill tables but no product line above one; skipped"]
         starts.append(t)
@@ -99,12 +106,16 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
             k = min(range(len(vc_cols)), key=lambda c: abs(vc_cols[c][0] - _cx(w)))
             if abs(vc_cols[k][0] - _cx(w)) > 40:
                 continue
-            if GRADE_RE.match(w[4]):
+            if GRADE_RE.match(w[4]) or w[4] in COATINGS:     # general-purpose end mills are sold by coating
                 grades[k] = w[4]
             elif w[4] in ("short", "medium", "long", "extra-long", "standard", "stub"):
                 variants[k] = w[4]
     if None in grades:
-        return [], [f"{where} ({product}): a speed column has no grade above it; skipped"]
+        # general-purpose end mills are sold by coating, named in the title ("... Application Data • TiAlN • Metric")
+        coat = next((c for c in COATINGS if re.search(rf"\b{c}\b", product)), None)
+        if not coat:
+            return [], [f"{where} ({product}): a speed column has no grade above it; skipped"]
+        grades = [g or coat for g in grades]
     slot_note = "reduce fz by 20%" if re.search(r"slotting \(B\), reduce fz by 20%", " ".join(" ".join(w[4] for w in ws) for _, ws in lines)) else ""
 
     # rows: group number near the left, then engagement, vc min-max per column, "fz", fz per diameter
