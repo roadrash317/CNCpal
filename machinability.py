@@ -31,7 +31,7 @@ from infer_material_codes import fetch_all
 
 REFERENCE_WNR = "1.0503"
 MIN_COMPARISONS = 10
-SCHEMES = {"Kennametal": "group", "Seco Tools": "SMG", "Widia": "group"}
+SCHEMES = {"Kennametal": "group", "Seco Tools": "SMG", "Widia": "group", "ISCAR": "group"}
 
 Code = Tuple[str, str, str]   # (brand, scheme, code)
 
@@ -49,7 +49,12 @@ def speed(r: Dict) -> Optional[float]:
     return sum(v) / len(v) if v else None
 
 
+ISCAR_HARDENED = {"38", "39", "40", "41"}     # ISCAR's ISO H groups (hardened steel, chilled cast iron)
+
+
 def is_hardened(code: Code) -> bool:
+    if code[0] == "ISCAR":
+        return code[2] in ISCAR_HARDENED
     return code[2].startswith("H")
 
 
