@@ -22,6 +22,7 @@ from typing import Dict, List
 from cncpal_common import CUTTING_DATA_KEY, check_cutting_row, get_supabase, upsert_rows
 from infer_material_codes import fetch_all
 from iscar_catalog import parse_iscar
+from iscar_holemaking import parse_iscar_holemaking
 from iscar_materials import BRAND, parse_iscar_groups, parse_iscar_xref
 from load_materials import FIELDS, merge_into_existing
 
@@ -63,6 +64,8 @@ def main() -> None:
     for p in paths:
         source = p.split("/")[-1]
         r, warnings = parse_iscar(p, source, default_application(source))
+        r2, w2 = parse_iscar_holemaking(p, source)          # drill tables: speed + feed per drill diameter
+        r, warnings = r + r2, warnings + w2
         for w in warnings:
             print(f"⚠️ {source}: {w}")
         kept = 0
@@ -73,8 +76,9 @@ def main() -> None:
                 continue
             row["iso_group"] = name[g][0]
             row["material"] = f"{g} {name[g][2:]}"
-            content = (row["grade"], g, row["application"], row["operation"], row["vc_at_fn_min_m_min"],
-                       row["vc_at_fn_max_m_min"], row["fn_min_mm_rev"], row["fn_max_mm_rev"])
+            content = (row["grade"], g, row["application"], row["operation"], row["dc_min_mm"], row["dc_max_mm"],
+                       row["vc_at_fn_min_m_min"], row["vc_at_fn_mid_m_min"], row["vc_at_fn_max_m_min"],
+                       row["fn_min_mm_rev"], row["fn_mid_mm_rev"], row["fn_max_mm_rev"])
             if content in seen:
                 continue
             seen.add(content)
