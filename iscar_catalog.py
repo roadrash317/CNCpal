@@ -288,6 +288,9 @@ def parse_iscar(path: str, source: str, default_app: str) -> Tuple[List[Dict], L
                         and not re.search(r"N/mm2|Metric|m/min", text)):     # right-hand page of an imperial spread
                 prev = page           # the inch / SFM edition of a table
                 continue
+            if "Threading Endmills" in text and "Cutting Diameter" in text:
+                prev = page           # speed + feed per cutting diameter: iscar_endmills reads these
+                continue
             if sum(1 for w in ws if VC_RANGE_RE.match(w)) >= 10 and sum(1 for w in ws if PART_RE.match(w)) >= 1:
                 r, w = parse_speed_table_page(page, prev, source, default_app)
                 if not r and re.search(r"Carbide\s+grade|grade\s+Carbide", page.get_text()):
