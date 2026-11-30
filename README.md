@@ -18,7 +18,7 @@ Data is stored in metric. The `insert_cutting_data` view also has imperial colum
 The database rejects cutting speeds outside 0–3500 m/min and feeds outside 0–3 mm/rev. The loaders also reject speeds that don't fall smoothly with feed (catalog misprints such as `385-315-20`) and leave out any table they can't map to grade columns or ISO groups exactly, with a warning, rather than guess.
 
 ## Materials across brands
-Each brand groups workpiece materials its own way (Sandvik MC/CMC codes, Kennametal P0–H4 groups, Seco SMG groups), and they don't always agree on the ISO letter (e.g. ferritic stainless is M for Sandvik and P for Kennametal). All three catalogs list materials by German Werkstoffnummer (W.-Nr.), which is the common key:
+Each brand groups workpiece materials its own way (Sandvik MC/CMC codes, Kennametal P0–H4 groups, Seco SMG groups, ISCAR groups 1–41 based on VDI 3323), and they don't always agree on the ISO letter (e.g. ferritic stainless is M for Sandvik and P for Kennametal). Every brand's catalog lists materials by German Werkstoffnummer (W.-Nr.), which is the common key. ISCAR's list puts some materials in two groups, one per condition (C45 annealed = 2, quenched and tempered = 3):
 - `materials`: one row per W.-Nr. with its names in other standards (DIN/EN, AISI/SAE, UNS, JIS, BS, SS, AFNOR, UNI, UNE); `search_text` finds it by any of them (`4140`, `42crmo4`, `scm440`).
 - `material_codes`: each brand's code(s) for the material; `brand_material_groups`: brand group descriptions.
 - `material_cutting_data` (view): every brand's speeds and feeds for a real material.
@@ -49,6 +49,7 @@ pip install -r requirements.txt
 | Kennametal catalogs (Vol. 2 rotating tools: end mills, solid and indexable drills; Vol. 1 turning: starting speeds for turning, grooving and threading; Innovations: turning speed tables, end mills) | `python load_kennametal.py catalog.pdf "Kennametal Master Catalog 2018 Vol. 1 Turning Tools (metric)"` | free, no LLM |
 | Seco Tools catalogs (turning; milling; holemaking: solid and indexable drills, reamers, boring speed ranges) | `python load_seco.py --turning t.pdf --milling m.pdf --holemaking h.pdf` | free, no LLM |
 | WIDIA Master Catalog (indexable milling starting speeds, solid end mills, turning starting speeds) | `python load_widia.py catalog.pdf "WIDIA Master Catalog 2022 (metric)"` | free, no LLM |
+| ISCAR catalogs (material groups and W.-Nr. list; speed-by-grade user-guide tables for turning, grooving, parting, threading, milling). Pass the catalogs in order of preference: a table repeated in a later catalog is skipped | `python load_iscar.py turning_1.pdf turning_2.pdf milling.pdf ...` | free, no LLM |
 | Hand-entered CSV (e.g. Widia's online tool) | `python import_csv.py tools.csv` (template: `templates/cutting_tools_template.csv`) | free |
 | Other text PDF catalogs | `python ingest.py catalog.pdf` | GPT-4o |
 

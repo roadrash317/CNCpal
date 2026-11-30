@@ -1,0 +1,298 @@
+"""Read ISCAR "speed by grade" tables without an LLM.
+
+ISCAR's user-guide tables list, per material group (1-41, "Material Group No.", see
+iscar_materials.py), a cutting speed range in m/min under each grade:
+
+    ISO  Material  Condition  Tensile  HB  No.  IC330/  IC808/  IC810/  ...
+                                                328     908     910
+    P    non-alloy ... annealed  420   125   1   140-200 210-300 190-260 ...
+
+- Grade names can be stacked over two lines ("IC808/" above "908"); a bare number takes the
+  first grade's letters (IC808/908 -> IC808, IC908). Each grade gets its own row.
+- Some tables also give a feed per tooth (fz) range, which goes in the feed columns.
+- Turning spreads its table over two facing pages: the group numbers on the left page, the speeds
+  on the right page at the same height. A page with speeds but no group column takes the group
+  numbers of the previous page, matched by height.
+- "-" means the grade isn't recommended for that group.
+
+Only page text is read.
+"""
+import re
+from typing import Dict, List, Optional, Tuple
+
+import pymupdf
+
+from iscar_materials import BRAND
+from sandvik_catalog import _cx, _lines
+
+GRADE_RE = re.compile(r"^(?:IC|IB|ID|IN|IS|IK)\d{1,4}[A-Z]{0,2}/?$")
+_G = r"(?:(?:IC|IB|ID|IN|IS|IK)\d{1,4}[A-Z]{0,2}|\d{2,4}[A-Z]{0,2})"
+PART_RE = re.compile(rf"^{_G}(?:/{_G})*/?$")      # "IC808/", "908", "IC808/1008", "IC228/328/528"
+VC_RANGE_RE = re.compile(r"^(\d{2,4})-(\d{2,4})$")
+FZ_RANGE_RE = re.compile(r"^(\d?\.\d+)-(\d?\.\d+)$")
+GROUP_RE = re.compile(r"^(\d{1,2})(?:-(\d{1,2}))?$")
+DASHES = ("-", "–", "—")
+SECTION_APPLICATION = [("THREAD", "THREAD TURNING"), ("GROOV", "PARTING AND GROOVING"), ("PARTING", "PARTING AND GROOVING"),
+                       ("TURNING", "GENERAL TURNING"), ("DRILL", "DRILLING"), ("HOLE", "DRILLING"),
+                       ("REAM", "REAMING"), ("BORING", "BORING"), ("MILL", "MILLING"), ("ENDMILL", "MILLING")]
+
+
+def split_grades(cell: str) -> List[str]:
+    """'IC808/908' -> [IC808, IC908]; 'IC228/328/528' -> [IC228, IC328, IC528]; 'IC900/IC608' -> both."""
+    parts = [p for p in cell.split("/") if p]
+    if not parts or not re.match(r"^[A-Z]{2}\d", parts[0]):
+        return []
+    prefix = re.match(r"^[A-Z]+", parts[0]).group(0)
+    out = []
+    for p in parts:
+        g = p if re.match(r"^[A-Z]{2}\d", p) else prefix + p
+        if not re.fullmatch(r"[A-Z]{2}\d{1,4}[A-Z]{0,2}", g):
+            return []
+        out.append(g)
+    return out
+
+
+def _section(page: pymupdf.Page) -> str:
+    """The chapter tab printed vertically at the top of the page edge ("TURNING INSERTS", "GROOVE-TURN")."""
+    for b in page.get_text("dict")["blocks"]:
+        for ln in b.get("lines", []):
+            x0, y0 = ln["bbox"][0], ln["bbox"][1]
+            t = "".join(sp["text"] for sp in ln["spans"]).strip()
+            if ln["dir"] == (0.0, -1.0) and (x0 > 555 or x0 < 30) and y0 < 100 and t:
+                return t
+    return ""
+
+
+def _application(page: pymupdf.Page, default: str, title: str = "") -> Tuple[str, str]:
+    """(application, operation) from the running head / chapter tab ("THREADING", "GROOVING")."""
+    if re.search(r"end\s?mill", title, re.I):
+        return "MILLING", "thread milling" if re.search(r"thread", title, re.I) else ""
+    head = " ".join(w[4] for w in page.get_text("words") if w[1] < 45 or w[0] < 30 or w[0] > 555).upper()
+    for key, app in SECTION_APPLICATION:
+        if key in head:
+            if default == "MILLING" and app != "MILLING":
+                return "MILLING", "thread milling" if key == "THREAD" else ""
+            return app, ""
+    return default, ""
+
+
+def _title(lines) -> str:
+    for y, ws in lines:
+        t = " ".join(w[4] for w in ws)
+        if t.startswith("Table -") and y < 700:
+            return re.sub(r"^Table\s*-\s*", "", t).strip()
+    for y, ws in lines:
+        t = " ".join(w[4] for w in ws)
+        if re.search(r"(Machining|Cutting) (Data|Conditions|Speed|Parameters)|Speed Recommendations", t) \
+                and y < 400 and len(t) < 120 and "Dimensions" not in t:
+            return re.sub(r"^Table\s*-\s*", "", t).strip()
+    return ""
+
+
+def _value_columns(rows, kind: str) -> List[float]:
+    """Left x of the value columns (vc ranges, fz ranges or dashes), clustered over all rows."""
+    xs = sorted(_cx(w) for _, _, vals in rows for w in vals if (kind == "vc" and (VC_RANGE_RE.match(w[4]) or w[4] in DASHES))
+                or (kind == "fz" and FZ_RANGE_RE.match(w[4])))
+    cols: List[List[float]] = []
+    for x in xs:
+        if cols and x - cols[-1][-1] < 14:
+            cols[-1].append(x)
+        else:
+            cols.append([x])
+    return [sum(c) / len(c) for c in cols if len(c) >= 2]
+
+
+def parse_speed_table_page(page: pymupdf.Page, prev: Optional[pymupdf.Page], source: str,
+                           default_app: str) -> Tuple[List[Dict], List[str]]:
+    where = f"page {page.number + 1}"
+    lines = [(y, [w for w in ws if 30 < w[0] < 560]) for y, ws in _lines(page)]
+    lines = [(y, ws) for y, ws in lines if ws]
+    no = next((w for y, ws in lines for w in ws if w[4] == "No."), None)
+    # data rows: a group number in the No. column (or, on a right-hand page, the height of one on the
+    # left-hand page), followed by speed ranges
+    rows = []
+    if no is not None:
+        for y, ws in lines:
+            if y <= no[1]:
+                continue
+            g = next((w for w in ws if abs(_cx(w) - _cx(no)) < 14 and GROUP_RE.match(w[4])), None)
+            vals = [w for w in ws if w[0] > (g[2] if g else 1e9) + 2]
+            if g and any(VC_RANGE_RE.match(w[4]) for w in vals):
+                rows.append((y, g[4], vals))
+    elif prev is not None:
+        left = [(y, ws) for y, ws in _lines(prev)]
+        lno = next((w for y, ws in left for w in ws if w[4] == "No."), None)
+        if lno is not None:
+            groups = [((w[1] + w[3]) / 2, w[4]) for y, ws in left for w in ws
+                      if y > lno[1] and abs(_cx(w) - _cx(lno)) < 30 and GROUP_RE.match(w[4])]
+            for y, ws in lines:
+                if sum(1 for w in ws if VC_RANGE_RE.match(w[4])) >= 1:
+                    cy = (ws[0][1] + ws[0][3]) / 2
+                    g = min(groups, key=lambda t: abs(t[0] - cy), default=None)
+                    if g and abs(g[0] - cy) < 3:
+                        rows.append((y, g[1], ws))
+    if len(rows) < 3:
+        return [], []
+    # a page can hold several tables, each under its own line(s) of grade names: a row belongs to the
+    # nearest block of grade-name lines above it
+    heads = [y for y, ws in lines if any(GRADE_RE.match(w[4]) or (PART_RE.match(w[4]) and "/" in w[4]) for w in ws)
+             and not any(VC_RANGE_RE.match(w[4]) for w in ws)]
+    blocks: List[List[float]] = []
+    for y in heads:
+        if blocks and y - blocks[-1][-1] < 16:
+            blocks[-1].append(y)
+        else:
+            blocks.append([y])
+    tables: Dict[int, list] = {}
+    for r in rows:
+        k = max((i for i, b in enumerate(blocks) if b[0] < r[0]), default=None)
+        if k is not None:
+            tables.setdefault(k, []).append(r)
+    if not tables:
+        return [], [f"{where}: speed table without grade names; skipped"]
+    title = _title(lines) or f"{_section(page)} user guide".strip()
+    app, op = _application(page, default_app, title)
+    out, warnings = [], []
+    for k, trows in tables.items():
+        top = blocks[k][0] - 14
+        head = [w for y, ws in lines if top < y < trows[0][0] - 2 for w in ws]
+        r, w = _speed_table(trows, head, where, title, (app, op), source, page.number + 1)
+        out, warnings = out + r, warnings + w
+    return out, warnings
+
+
+def _speed_table(rows, head, where, title, app_op, source, page_no) -> Tuple[List[Dict], List[str]]:
+    app, op = app_op
+    vc_cols, fz_cols = _value_columns(rows, "vc"), _value_columns(rows, "fz")
+    if not vc_cols:
+        return [], []
+    # some tables give each grade an m/min and an SFM sub-column: drop the SFM ones
+    sfm = [_cx(w) for w in head if w[4] in ("SFM", "sfm", "(SFM)")]
+    metric = [k for k, c in enumerate(vc_cols) if not sfm or min(abs(c - x) for x in sfm) > 12]
+    # grade names: grade-like words above the first row, stacked within a column
+    grades = [[] for _ in vc_cols]
+    names = [w for w in head if PART_RE.match(w[4]) and metric and min(abs(_cx(w) - vc_cols[k]) for k in metric) < 25]
+    for k in metric:
+        parts = sorted((w for w in names if min(metric, key=lambda c: abs(vc_cols[c] - _cx(w))) == k),
+                       key=lambda w: (w[1], w[0]))
+        grades[k] = split_grades("".join(w[4] for w in parts))
+    if not any(grades):
+        return [], [f"{where}: speed table without grade names; skipped"]
+    missing = [round(vc_cols[k]) for k in metric if not grades[k]]
+    out, warnings = [], []
+    if missing:
+        warnings.append(f"{where} ({title[:40]}): speed columns at x={missing} have no grade; those columns skipped")
+    for y, group, vals in rows:
+        lo_g, hi_g = GROUP_RE.match(group).groups()
+        groups = [str(n) for n in range(int(lo_g), int(hi_g or lo_g) + 1)]
+        cells = {}
+        for w in vals:
+            if VC_RANGE_RE.match(w[4]) or w[4] in DASHES:
+                k = min(range(len(vc_cols)), key=lambda c: abs(vc_cols[c] - _cx(w)))
+                if abs(vc_cols[k] - _cx(w)) < 14:
+                    cells[k] = w[4]
+        fz = next((FZ_RANGE_RE.match(w[4]).groups() for w in vals if FZ_RANGE_RE.match(w[4])
+                   and fz_cols and min(abs(c - _cx(w)) for c in fz_cols) < 14), None)
+        for k, text in cells.items():
+            if not grades[k] or text in DASHES:
+                continue
+            a, b = (float(v) for v in VC_RANGE_RE.match(text).groups())
+            if b < a:
+                warnings.append(f"{where} ({title[:40]}): group {group} {'/'.join(grades[k])}: speed {text} "
+                                f"runs backwards (misprint); skipped")
+                continue
+            for grade in grades[k]:
+                for g in groups:
+                    out.append({
+                        "brand": BRAND, "grade": grade, "catalog_number": "", "tool_family": title,
+                        "operation": op, "iso_group": "", "material_code": g, "cmc_no": "",
+                        "material": f"ISCAR group {g}", "hardness": "", "hardness_hb": None,
+                        "application": app, "feed_type": "fz" if fz else "fn", "values_paired": False,
+                        "dc_min_mm": None, "dc_max_mm": None,
+                        "fn_min_mm_rev": float(fz[0]) if fz else None, "fn_mid_mm_rev": None,
+                        "fn_max_mm_rev": float(fz[1]) if fz else None,
+                        "vc_at_fn_min_m_min": a, "vc_at_fn_mid_m_min": None, "vc_at_fn_max_m_min": b,
+                        "ap_mm": None,
+                        "modifiers": {"speed_note": "recommended cutting speed range (min-max)"}
+                                     | ({"same_cell_as": "/".join(grades[k])} if len(grades[k]) > 1 else {}),
+                        "source": source, "page": page_no})
+    return out, warnings
+
+
+def parse_row_grade_page(page: pymupdf.Page, source: str, default_app: str) -> Tuple[List[Dict], List[str]]:
+    """Tables with a "Carbide grade" column: each line names one grade, its recommended speed range,
+    depth of cut and fz. The group (or group range, "1-5") sits in the No. column and is centred
+    over the lines it covers, so each line takes the nearest group number by height."""
+    where = f"page {page.number + 1}"
+    lines = [(y, [w for w in ws if 30 < w[0] < 560]) for y, ws in _lines(page)]
+    lines = [(y, ws) for y, ws in lines if ws]
+    no = next((w for y, ws in lines for w in ws if w[4] == "No."), None)
+    if no is None:
+        return [], []
+    # the group column starts under "No." and ends before the HB column (hardness can be a range too)
+    hb = next((w for y, ws in lines for w in ws if w[4] == "HB" and w[0] > no[0] and abs(w[1] - no[1]) < 12), None)
+    right_edge = hb[0] - 4 if hb else no[2] + 60
+    groups = [((w[1] + w[3]) / 2, w[4]) for y, ws in lines for w in ws
+              if y > no[1] and no[0] - 12 < w[0] < right_edge and GROUP_RE.match(w[4])]
+    title = _title(lines) or f"{_section(page)} user guide".strip()
+    app, op = _application(page, default_app, title)
+    out, warnings = [], []
+    for y, ws in lines:
+        if y <= no[1]:
+            continue
+        g = next((w for w in ws if GRADE_RE.match(w[4]) and not w[4].endswith("/")), None)
+        if g is None:
+            continue
+        right = [w for w in ws if w[0] > g[2]]
+        vc = next((w for w in right if VC_RANGE_RE.match(w[4])), None)
+        if vc is None:
+            continue
+        fz = next((w for w in right if w[0] > vc[2] and FZ_RANGE_RE.match(w[4])), None)
+        cy = (g[1] + g[3]) / 2
+        grp = min(groups, key=lambda t: abs(t[0] - cy), default=None)
+        if grp is None or abs(grp[0] - cy) > 12:
+            warnings.append(f"{where} ({title[:40]}): {g[4]} {vc[4]} has no group number beside it; skipped")
+            continue
+        a, b = (float(v) for v in VC_RANGE_RE.match(vc[4]).groups())
+        if b < a:
+            warnings.append(f"{where} ({title[:40]}): group {grp[1]} {g[4]}: speed {vc[4]} runs backwards; skipped")
+            continue
+        lo_g, hi_g = GROUP_RE.match(grp[1]).groups()
+        f = FZ_RANGE_RE.match(fz[4]).groups() if fz else None
+        for n in range(int(lo_g), int(hi_g or lo_g) + 1):
+            out.append({
+                "brand": BRAND, "grade": g[4], "catalog_number": "", "tool_family": title,
+                "operation": op, "iso_group": "", "material_code": str(n), "cmc_no": "",
+                "material": f"ISCAR group {n}", "hardness": "", "hardness_hb": None,
+                "application": app, "feed_type": "fz" if f else "fn", "values_paired": False,
+                "dc_min_mm": None, "dc_max_mm": None,
+                "fn_min_mm_rev": float(f[0]) if f else None, "fn_mid_mm_rev": None,
+                "fn_max_mm_rev": float(f[1]) if f else None,
+                "vc_at_fn_min_m_min": a, "vc_at_fn_mid_m_min": None, "vc_at_fn_max_m_min": b, "ap_mm": None,
+                "modifiers": {"speed_note": "recommended cutting speed range (min-max) for this grade"},
+                "source": source, "page": page.number + 1})
+    return out, warnings
+
+
+def parse_iscar(path: str, source: str, default_app: str) -> Tuple[List[Dict], List[str]]:
+    rows: List[Dict] = []
+    warnings: List[str] = []
+    with pymupdf.open(path) as doc:
+        prev = None
+        for page in doc:
+            ws = [w[4] for w in page.get_text("words")]
+            text = page.get_text()
+            imperial = lambda t: bool(re.search(r"\(Imperial\)|\[ksi\]", t))
+            if re.search(r"\bSFM\b|\bsfm\b|ft/min", text) and "m/min" not in text or imperial(text) \
+                    or (prev is not None and imperial(prev.get_text())
+                        and not re.search(r"N/mm2|Metric|m/min", text)):     # right-hand page of an imperial spread
+                prev = page           # the inch / SFM edition of a table
+                continue
+            if sum(1 for w in ws if VC_RANGE_RE.match(w)) >= 10 and sum(1 for w in ws if PART_RE.match(w)) >= 1:
+                r, w = parse_speed_table_page(page, prev, source, default_app)
+                if not r and re.search(r"Carbide\s+grade|grade\s+Carbide", page.get_text()):
+                    r, w = parse_row_grade_page(page, source, default_app)
+                rows += r
+                warnings += w
+            prev = page
+    return rows, warnings

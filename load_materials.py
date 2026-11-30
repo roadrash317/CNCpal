@@ -16,15 +16,16 @@ from material_xref import parse_kennametal_xref, parse_sandvik_xref, parse_seco_
 
 # our column <- (brand, that brand's field), in order of preference
 FIELDS = {
-    "din_en": [("sandvik", "din_en"), ("kennametal", "en"), ("kennametal", "din"), ("seco", "din"), ("seco", "en")],
-    "aisi_sae": [("sandvik", "aisi_sae_astm"), ("kennametal", "aisi"), ("kennametal", "sae")],
-    "uns": [("kennametal", "uns"), ("seco", "uns")],
-    "jis": [("sandvik", "jis"), ("kennametal", "jis"), ("seco", "jis")],
-    "bs": [("sandvik", "bs"), ("kennametal", "bs"), ("seco", "bs")],
-    "ss": [("sandvik", "ss"), ("kennametal", "ss"), ("seco", "ss")],
-    "afnor": [("sandvik", "afnor"), ("kennametal", "afnor"), ("seco", "afnor")],
-    "uni": [("sandvik", "uni"), ("kennametal", "uni"), ("seco", "uni")],
-    "une": [("sandvik", "une")],
+    "din_en": [("sandvik", "din_en"), ("kennametal", "en"), ("kennametal", "din"), ("seco", "din"), ("seco", "en"),
+               ("iscar", "en"), ("iscar", "din")],
+    "aisi_sae": [("sandvik", "aisi_sae_astm"), ("kennametal", "aisi"), ("kennametal", "sae"), ("iscar", "aisi")],
+    "uns": [("kennametal", "uns"), ("seco", "uns"), ("iscar", "uns")],
+    "jis": [("sandvik", "jis"), ("kennametal", "jis"), ("seco", "jis"), ("iscar", "jis")],
+    "bs": [("sandvik", "bs"), ("kennametal", "bs"), ("seco", "bs"), ("iscar", "bs")],
+    "ss": [("sandvik", "ss"), ("kennametal", "ss"), ("seco", "ss"), ("iscar", "ss")],
+    "afnor": [("sandvik", "afnor"), ("kennametal", "afnor"), ("seco", "afnor"), ("iscar", "afnor")],
+    "uni": [("sandvik", "uni"), ("kennametal", "uni"), ("seco", "uni"), ("iscar", "uni")],
+    "une": [("sandvik", "une"), ("iscar", "une")],
 }
 
 
@@ -44,6 +45,19 @@ def merge_materials(by_brand: Dict[str, List[Dict]]) -> List[Dict]:
         row["search_text"] = " ".join(sorted({w.lower() for w in words | squashed}))
         out.append(row)
     return out
+
+
+def merge_into_existing(existing: List[Dict], brand: str, new: List[Dict]) -> List[Dict]:
+    """Add one brand's materials to the rows already stored, without the other brands' catalogs:
+    every stored row is rebuilt from its per-brand `names`, so the other brands' values stay as they
+    are and the new brand only fills what they leave empty (FIELDS order)."""
+    by_brand: Dict[str, List[Dict]] = collections.defaultdict(list)
+    for m in existing:
+        for b, names in (m.get("names") or {}).items():
+            if b != brand:
+                by_brand[b].append({"wnr": m["wnr"]} | names)
+    by_brand[brand] = new
+    return merge_materials(dict(by_brand))
 
 
 def main() -> None:
