@@ -25,6 +25,7 @@ from iscar_catalog import parse_iscar
 from iscar_holemaking import parse_iscar_holemaking
 from iscar_reaming import parse_iscar_reaming
 from iscar_endmills import parse_iscar_endmills
+from iscar_tapping import parse_iscar_tapping
 from iscar_materials import BRAND, parse_iscar_groups, parse_iscar_xref
 from load_materials import FIELDS, merge_into_existing
 
@@ -69,7 +70,8 @@ def main() -> None:
         r2, w2 = parse_iscar_holemaking(p, source)          # drill tables: speed + feed per drill diameter
         r3, w3 = parse_iscar_reaming(p, source)             # reamers: H-REAM, RM-MTR, BAYO T-REAM
         r4, w4 = parse_iscar_endmills(p, source)            # solid carbide, barrel and thread mill end mills
-        r, warnings = r + r2 + r3 + r4, warnings + w2 + w3 + w4
+        r5, w5 = parse_iscar_tapping(p, source)             # taps: speed per tap type
+        r, warnings = r + r2 + r3 + r4 + r5, warnings + w2 + w3 + w4 + w5
         for w in warnings:
             print(f"⚠️ {source}: {w}")
         kept = 0
