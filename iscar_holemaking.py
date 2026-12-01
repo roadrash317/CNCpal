@@ -151,6 +151,99 @@ def parse_drill_table_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict],
     return out, warnings
 
 
+# ---------------------------------------------------------------------------
+# TRI-DEEP: feed per insert size for two chipbreakers in one cell, told apart by colour
+# ---------------------------------------------------------------------------
+RED = 0xED1D24          # "GF" values are printed red, "DT" black
+
+
+def _spans(page: pymupdf.Page):
+    """(x0, y0, x1, y1, text, colour) for every text span."""
+    out = []
+    for b in page.get_text("dict")["blocks"]:
+        for ln in b.get("lines", []):
+            for sp in ln["spans"]:
+                t = sp["text"].strip()
+                if t:
+                    out.append((*sp["bbox"], t, sp["color"]))
+    return out
+
+
+def parse_tri_deep_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    """Per material group a speed and, per insert size (06 ... 13), a feed for the "GF" (red) and "DT"
+    (black) chipbreakers. Cells merge across groups and across sizes; each value's cell is bounded by
+    the horizontal rules of its column and the vertical rules at its height."""
+    where = f"page {page.number + 1}"
+    lines = [(y, [w for w in ws if 30 < w[0] < 570]) for y, ws in _lines(page)]
+    words = [w for y, ws in lines for w in ws]
+    no = next((w for w in words if w[4] == "No."), None)
+    vh = next((w for w in words if w[4] == "m/min"), None)
+    if no is None or vh is None:
+        return [], []
+    sizes = [(_cx(w), w[4]) for w in words if abs(w[1] - no[1]) < 4 and re.fullmatch(r"\d{2}", w[4]) and w[0] > vh[2]]
+    if not sizes:
+        return [], [f"{where}: insert sizes not found; skipped"]
+    groups = [((w[1] + w[3]) / 2, w[4]) for w in words if w[1] > no[3] + 4 and abs(_cx(w) - _cx(no)) < 14
+              and re.fullmatch(r"\d{1,2}", w[4])]
+    cols = _columns(page, no[1])
+    vrules = [(d["rect"].x0, d["rect"].y0, d["rect"].y1) for d in page.get_drawings()
+              if d["rect"].width < 1 and d["rect"].height > 5]
+    left_edge = min(c[0] for c in cols if c[0] - 2 <= sizes[0][0] <= c[1] + 2)
+    right_edge = max(c[1] for c in cols if c[0] - 2 <= sizes[-1][0] <= c[1] + 2)
+    vc_col = next((c for c in cols if c[0] - 2 <= _cx(vh) <= c[1] + 2), None)
+
+    def cell_of(x: float, y: float):
+        col = next((c for c in cols if c[0] - 1 <= x <= c[1] + 1), None)
+        if col is None:
+            return None
+        top = max((r for r in col[2] if r < y), default=None)
+        bottom = min((r for r in col[2] if r > y), default=None)
+        lft = max((vx for vx, y0, y1 in vrules if vx < x and y0 <= y <= y1 and vx >= left_edge - 1), default=left_edge)
+        rgt = min((vx for vx, y0, y1 in vrules if vx > x and y0 <= y <= y1 and vx <= right_edge + 1), default=right_edge)
+        return None if top is None or bottom is None else (lft, top, rgt, bottom)
+
+    spans = [s for s in _spans(page) if re.fullmatch(r"\d*\.?\d+-\d*\.?\d+", s[4])]
+    feeds = []
+    for s in spans:
+        cx, cy = (s[0] + s[2]) / 2, (s[1] + s[3]) / 2
+        if left_edge - 1 <= cx <= right_edge + 1:
+            c = cell_of(cx, cy)
+            if c:
+                feeds.append((c, "GF" if s[5] == RED else "DT", s[4]))
+    title = next((" ".join(w[4] for w in ws) for y, ws in lines if "TRI-DEEP" in " ".join(w[4] for w in ws)), "TRI-DEEP")
+    m = re.search(r"\((\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\s*mm\)", title)
+    dc = (float(m.group(1)), float(m.group(2))) if m else (None, None)
+    out, warnings = [], []
+    for gy, g in groups:
+        vcs = {}
+        if vc_col:
+            top = max((r for r in vc_col[2] if r < gy), default=None)
+            bottom = min((r for r in vc_col[2] if r > gy), default=None)
+            for s in _spans(page):
+                if top is not None and bottom is not None and vc_col[0] <= (s[0] + s[2]) / 2 <= vc_col[1] \
+                        and top < (s[1] + s[3]) / 2 < bottom and re.fullmatch(r"\d{2,4}-\d{2,4}", s[4]):
+                    vcs["GF" if s[5] == RED else "DT"] = tuple(float(x) for x in s[4].split("-"))
+        for sx, size in sizes:
+            for (lft, top, rgt, bottom), chip, text in feeds:
+                if not (lft - 1 <= sx <= rgt + 1 and top < gy < bottom) or chip not in vcs:
+                    continue
+                f0, f1 = (float(x) for x in text.split("-"))
+                v = vcs[chip]
+                out.append({
+                    "brand": BRAND, "grade": "TRI-DEEP", "catalog_number": "", "tool_family": title,
+                    "operation": f"{chip} chipbreaker, insert size {size}", "iso_group": "", "material_code": g,
+                    "cmc_no": "", "material": f"ISCAR group {g}", "hardness": "", "hardness_hb": None,
+                    "application": "DRILLING", "feed_type": "fn", "values_paired": False,
+                    "dc_min_mm": dc[0], "dc_max_mm": dc[1],
+                    "fn_min_mm_rev": f0, "fn_mid_mm_rev": None, "fn_max_mm_rev": f1,
+                    "vc_at_fn_min_m_min": v[0], "vc_at_fn_mid_m_min": None, "vc_at_fn_max_m_min": v[1], "ap_mm": None,
+                    "modifiers": {"grade_note": "the table prints no grade; the drill family is used as the grade",
+                                  "chipbreaker": chip, "insert_size": size, "speed_note": "min-max",
+                                  "colour_note": "GF values are printed red, DT black"},
+                    "source": source, "page": page.number + 1})
+    return out, warnings
+
+
 def parse_iscar_holemaking(path: str, source: str) -> Tuple[List[Dict], List[str]]:
     rows: List[Dict] = []
     warnings: List[str] = []
@@ -159,7 +252,11 @@ def parse_iscar_holemaking(path: str, source: str) -> Tuple[List[Dict], List[str
             t = page.get_text()
             if re.search(r"\bSFM\b|\(Imperial\)|\[ksi\]", t) and "m/min" not in t:
                 continue
-            if re.search(r"m/min", t) and re.search(r"mm/rev|\(mm/rev\)", t):
+            if "Feed Per Insert Size" in t and '"GF"' in t:
+                r, w = parse_tri_deep_page(page, source)
+                rows += r
+                warnings += w
+            elif re.search(r"m/min", t) and re.search(r"mm/rev|\(mm/rev\)", t):
                 r, w = parse_drill_table_page(page, source)
                 rows += r
                 warnings += w

@@ -29,6 +29,7 @@ from iscar_endmills import parse_iscar_endmills
 from iscar_tapping import parse_iscar_tapping
 from iscar_grooving import parse_iscar_grooving
 from iscar_superhard import parse_iscar_superhard
+from iscar_guides import parse_iscar_guides
 from iscar_materials import BRAND, parse_iscar_groups, parse_iscar_xref
 from load_materials import FIELDS, merge_into_existing
 
@@ -76,6 +77,8 @@ def main() -> None:
         r5, w5 = parse_iscar_tapping(p, source)             # taps: speed per tap type
         r6, w6 = parse_iscar_grooving(p, source)            # face grooving: speed + feed per tool line
         r, warnings = r + r2 + r3 + r4 + r5 + r6, warnings + w2 + w3 + w4 + w5 + w6
+        r8, w8 = parse_iscar_guides(p, source)              # boring + reamer guides: descriptions mapped to groups
+        r, warnings = r + r8, warnings + w8
         if re.search(r"CBN|PCD|CERAMIC", source, re.I):      # categories mapped to groups (iscar_superhard)
             r7, w7 = parse_iscar_superhard(p, source)
             r, warnings = r + r7, warnings + w7

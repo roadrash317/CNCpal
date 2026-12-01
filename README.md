@@ -15,7 +15,7 @@ Cutting tool speeds and feeds, stored in Supabase.
 
 Data is stored in metric. The `insert_cutting_data` view also has imperial columns calculated from it: `vc_*_sfm` (SFM), `feed_*_in` (in/rev for `fn`, inches of chip thickness for milling `hex`, in/tooth for `fz`), `ap_in`, `corner_radius_in` and drill diameters in inches.
 
-The database rejects cutting speeds outside 0–3500 m/min and feeds outside 0–3 mm/rev. The loaders also reject speeds that don't fall smoothly with feed (catalog misprints such as `385-315-20`) and leave out any table they can't map to grade columns or ISO groups exactly, with a warning, rather than guess.
+The database rejects cutting speeds outside 0–3500 m/min and feeds outside 0–5 mm/rev. The loaders also reject speeds that don't fall smoothly with feed (catalog misprints such as `385-315-20`) and leave out any table they can't map to grade columns or ISO groups exactly, with a warning, rather than guess.
 
 ## Materials across brands
 Each brand groups workpiece materials its own way (Sandvik MC/CMC codes, Kennametal P0–H4 groups, Seco SMG groups, ISCAR groups 1–41 based on VDI 3323), and they don't always agree on the ISO letter (e.g. ferritic stainless is M for Sandvik and P for Kennametal). Every brand's catalog lists materials by German Werkstoffnummer (W.-Nr.), which is the common key. ISCAR's list puts some materials in two groups, one per condition (C45 annealed = 2, quenched and tempered = 3):
