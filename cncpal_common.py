@@ -20,7 +20,7 @@ CUTTING_DATA_DEFAULTS = {"catalog_number": "", "tool_family": "", "operation": "
 
 # Sanity limits, mirrored by CHECK constraints in the database. Rows outside them are rejected.
 MAX_VC_M_MIN = 3500
-MAX_FN_MM_REV = 3
+MAX_FN_MM_REV = 5      # mm/rev; mirrored by the CHECK constraints (migration 20261203000000)
 
 
 def require_env(name: str) -> str:
