@@ -13,6 +13,7 @@ Cutting tool speeds and feeds, stored in Supabase.
 - `insert_cutting_data` (view): speeds and feeds for each insert, joining the two on brand, grade, ISO group and application. For drill inserts it also matches the drill diameter (`inserts.dc_min_mm`/`dc_max_mm`: the exact DC of a CoroDrill 870 tip, or the diameters whose drill bodies take that insert size) and the insert geometry/variant (`modifiers.geometries` vs the insert's chipbreaker).
 - `insert_feed_ranges`: the feed (mm/rev) and depth-of-cut (mm) range each catalog prints for an insert geometry (Kennametal: one row per chipbreaker, e.g. MG-FW) or for each insert (ISCAR: e.g. CNMG 120408-M3P, with the grades it is sold in). `fn_start_mm_rev` / `ap_start_mm` are filled only where a catalog prints a starting value; Kennametal prints ranges only and advises the centre 60% of the feed range (`start_note`). The app reads it through `insert_ranges(brand, query)`, which returns the middle of the range as the start and `start_printed = false` when no start is printed.
 - `material_names` / `material_display`: every name a material is known by (W.-Nr., AISI, EN, UNS, JIS, BS, AFNOR ..., common trade names such as Inconel 718 or 17-4 PH), and the cleanest name per standard for display. `search_materials(q)` ranks materials by their best-matching name: exact name, whole word, starts with, contains, all words of the query, then close spellings (trigram similarity), with the number of brands as tie-breaker; it returns the name that matched and a score.
+- `tool_codes`: one row per brand and tool / insert code (applications, product family, grades, diameter). `search_tools(q)` ranks codes ignoring spaces, dashes and case (exact, prefix, contains, close spelling); `search_all(q)` returns materials and tools in one list ordered by score (`kind` = material | tool).
 - `cutting_tools_legacy_20261124`: the old GPT-extracted rows. Many values are wrong; don't use them.
 
 Data is stored in metric. The `insert_cutting_data` view also has imperial columns calculated from it: `vc_*_sfm` (SFM), `feed_*_in` (in/rev for `fn`, inches of chip thickness for milling `hex`, in/tooth for `fz`), `ap_in`, `corner_radius_in` and drill diameters in inches.
@@ -34,6 +35,7 @@ python load_materials.py --sandvik sandvik_turning.pdf --kennametal kennametal_v
 Then compute the derived layers. Re-run both after loading new cutting data or materials:
 ```bash
 python infer_material_codes.py   # layer 1: a brand's group for materials its own list leaves out (flagged inferred)
+python tool_codes.py             # one searchable row per brand and tool / insert code (search_tools, search_all)
 python material_names.py         # searchable names per material (validated per standard, plus trade names) for search_materials
 python widia_material_codes.py    # WIDIA's groups linked via Kennametal's, its estimates included
 python map_old_smg.py            # Seco's older numeric groups (Niagara's SMG1-22) linked via today's SMG codes (crosswalk)
