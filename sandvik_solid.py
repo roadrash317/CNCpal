@@ -68,16 +68,25 @@ def _feed_tables(lines) -> Tuple[Dict[str, Dict[float, float]], List[str]]:
     warnings: List[str] = []
     dcs: List[Tuple[float, float]] = []
     for k, (y, ws) in enumerate(lines):
-        if ws and ws[0][4] in ("Dc", "DC") and len(ws) >= 2 and all(_num(w[4]) for w in ws[1:]):
-            dcs = [(_cx(w), float(w[4])) for w in ws[1:]]
+        # "Dc 1.000 2.000 ..." or, in the CoroMill Dura catalog, "DC mm 2.000 3.000 ..."
+        vals = ws[2:] if len(ws) > 2 and ws[1][4] == "mm" else ws[1:]
+        if ws and ws[0][4] in ("Dc", "DC") and len(vals) >= 2 and all(_num(w[4]) for w in vals):
+            dcs = [(_cx(w), float(w[4])) for w in vals]
             continue
-        if not dcs or len(ws) != 1 or not FEED_CODE_RE.match(ws[0][4]) or ws[0][0] > 60:
+        if not dcs or not ws or not FEED_CODE_RE.match(ws[0][4]):
             continue
         code = ws[0][4]
-        # "-" marks a diameter the tool isn't made in
-        metric = [l for l in lines[max(0, k - 3):k] if 0 < y - l[0] <= 9
-                  and l[1] and all(re.match(r"^\d\.\d+$|^-$", w[4]) for w in l[1])
-                  and any(w[4] != "-" for w in l[1])]
+        same = ws[2:] if len(ws) > 2 and ws[1][4] == "mm/tooth" else ws[1:]
+        if len(same) >= 2 and all(re.match(r"^\d\.\d+$|^-$", w[4]) for w in same):
+            # Dura: "F01 0.008 0.012 ..." or "I01 mm/tooth 0.020 ...": metric values on the code's line
+            metric = [(y, same)]
+        elif len(ws) != 1 or ws[0][0] > 60:
+            continue
+        else:
+            # "-" marks a diameter the tool isn't made in
+            metric = [l for l in lines[max(0, k - 3):k] if 0 < y - l[0] <= 9
+                      and l[1] and all(re.match(r"^\d\.\d+$|^-$", w[4]) for w in l[1])
+                      and any(w[4] != "-" for w in l[1])]
         if not metric:
             warnings.append(f"feed code {code}: no metric feed row found")
             continue
@@ -102,6 +111,7 @@ def parse_milling_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
     warnings += [f"{where}: {w}" for w in fw]
     rows: List[Dict] = []
     last_families: List[Tuple[str, str]] = []
+    last_notes: List[str] = []
     headers = [k for k, (y, ws) in enumerate(lines)
                if any(w[4] == "HB" for w in ws) and sum(w[4] == "fz" for w in ws) >= 1]
     for h, k in enumerate(headers):
@@ -114,6 +124,21 @@ def parse_milling_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                 m = TITLE_RE.match(_clean(" ".join(w[4] for w in tws)))
                 if m and "cutting data" not in m.group(2).lower():
                     families.append((m.group(2), m.group(1) or ""))
+        # Adjustments printed under the title ("increase +20% fz for end mills with shorter length 1,5 x D")
+        notes, cur = [], None
+        for ty, tws in lines:
+            if prev_end < ty < y:
+                t = _clean(" ".join(w[4] for w in tws))
+                if re.match(r"^(increase|reduce)\b", t, re.I):
+                    cur = t
+                    notes.append(cur)
+                elif cur is not None and re.fullmatch(r"[\w/,\- ]{3,40}", t) and tws[0][0] < 60:
+                    notes[-1] = f"{notes[-1]} {t}"
+                else:
+                    cur = None
+        if not notes and h:
+            notes = last_notes
+        last_notes = notes
         if not families and h and last_families:
             # A second table on the page with no title of its own belongs to the page's tool
             families = last_families
@@ -122,13 +147,16 @@ def parse_milling_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             continue
         last_families = families
         fz_x = sorted(w[0] for w in ws if w[4] == "fz")
-        vc_x = sorted(w[0] for w in ws if w[4] in ("vc", "Vc", "vC") and
-                      any(v[4] == "m/min" and 0 < v[0] - w[2] < 10 for v in ws))
+        # "vc m/min" on the header line, or "vc" printed over "m/min" (CoroMill Dura)
+        near = [w for ly, lws in lines if abs(ly - y) < 8 for w in lws]
+        vc_x = sorted(w[0] for w in near if w[4] in ("vc", "Vc", "vC") and
+                      any(v[4] == "m/min" and (0 < v[0] - w[2] < 10 or abs(v[0] - w[0]) < 12) for v in near))
         if len(vc_x) != len(fz_x):
             warnings.append(f"{where}: {len(fz_x)} feed columns but {len(vc_x)} m/min columns; skipped")
             continue
         # Some groups start with an "ae" column holding a per-material radial engagement.
-        ae_x = [next((w[0] for w in ws if w[4] == "ae" and 0 < x - w[0] < 40), None) for x in fz_x]
+        eng = [next((w for w in ws if w[4] in ("ae", "ap") and 0 < x - w[0] < 50), None) for x in fz_x]
+        ae_x = [w[0] if w else None for w in eng]
         starts = [a if a is not None else x for a, x in zip(ae_x, fz_x)]
         bounds = starts[1:] + [10_000]
         # Engagement labels above each column group ("ae = 1.0 x DC", "ap = 0.5 x DC").
@@ -137,7 +165,8 @@ def parse_milling_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             parts = []
             for ly, lws in lines:
                 if y - 40 < ly < y:
-                    t = " ".join(w[4] for w in lws if x0 - 8 <= w[0] < bounds[g] - 8)
+                    t = " ".join(w[4] for w in lws if x0 - 8 <= w[0] < bounds[g] - 8
+                                 and w[4] not in ("vc", "Vc", "m/min", "feet/min"))
                     t = re.sub(r"^=\s*(.*?)\s+(ae|ap)$", r"\2 = \1", t)   # subscript printed after the text
                     if t:
                         parts.append(t)
@@ -172,12 +201,22 @@ def parse_milling_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             zefp = next((w[4] for w in rws if zefp_x and abs(_cx(w) - zefp_x) < 6 and w[4].isdigit()), None)
             for g, x0 in enumerate(fz_x):
                 op = conds[g] + (f", ZEFP {zefp}" if zefp else "")
+                eng_note = {}
                 if ae_x[g] is not None:
-                    ae = " ".join(w[4] for w in rws if ae_x[g] - 12 <= w[0] < x0 - 3)
+                    name = eng[g][4]
+                    ae = " ".join(w[4] for w in rws if ae_x[g] - 20 <= w[0] < x0 - 6)
                     if ae:
                         op = re.sub(r"ae = according to material", "", op).strip(", ")
-                        op = f"ae = {ae}, {op}" if op else f"ae = {ae}"
+                        if name == "ap" and f"ap = " in op:
+                            eng_note = {"engagement_note": "the catalog labels this per-material column ap although "
+                                                           "the heading already gives ap; it is probably ae"}
+                        op = f"{op}, {name} = {ae}" if op else f"{name} = {ae}"
                 code = next((w[4] for w in rws if FEED_CODE_RE.match(w[4]) and abs(w[0] - x0) < 8), None)
+                # some columns print the feed per tooth itself instead of a code (Dura finishing)
+                fz_direct = None if code else next((float(w[4]) for w in rws if abs(_cx(w) - (x0 + 3)) < 10
+                                                    and re.fullmatch(r"0\.\d+", w[4])), None)
+                if fz_direct is not None:
+                    code = "-"
                 vc_word = next((w[4] for w in rws if abs(_cx(w) - (vc_x[g] + 8)) < 12
                                 and re.fullmatch(r"\d+(?:-\d+)?", w[4])), None)
                 if code is None or vc_word is None:
@@ -185,13 +224,14 @@ def parse_milling_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                 vc_lo, _, vc_hi = vc_word.partition("-")
                 vc = None if vc_hi else float(vc_lo)
                 vc_range = (float(vc_lo), float(vc_hi)) if vc_hi else (None, None)
-                if code not in feeds:
+                if code != "-" and code not in feeds:
                     warnings.append(f"{where}: feed code {code} has no feed table; {mat['mc']} skipped")
                     continue
                 for family0, kind in families:
                     # The catalog has a Versatile and an Optimized tool with the same name
                     family = f"{family0} ({kind})" if kind else family0
-                    for dc, fz in sorted(feeds[code].items()):
+                    by_dc = sorted(feeds[code].items()) if code != "-" else [(None, fz_direct)]
+                    for dc, fz in by_dc:
                         rows.append({
                             "brand": BRAND, "grade": family, "catalog_number": "", "tool_family": family,
                             "operation": op, "iso_group": mat["mc"][0], "material_code": mat["mc"],
@@ -202,9 +242,12 @@ def parse_milling_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                             "fn_min_mm_rev": None, "fn_mid_mm_rev": fz, "fn_max_mm_rev": None,
                             "vc_at_fn_min_m_min": vc_range[0], "vc_at_fn_mid_m_min": vc,
                             "vc_at_fn_max_m_min": vc_range[1],
-                            "modifiers": {"grade_note": GRADE_NOTE, "feed_code": code,
-                                          "feed_note": "fz = feed per tooth (mm) for this cutter diameter"}
-                                         | ({"tool_line": kind} if kind else {}),
+                            "modifiers": {"grade_note": GRADE_NOTE,
+                                          "feed_note": "fz = feed per tooth (mm) for this cutter diameter"
+                                          if dc is not None else "fz = feed per tooth (mm), all diameters"}
+                                         | ({"feed_code": code} if code != "-" else {})
+                                         | ({"tool_line": kind} if kind else {})
+                                         | ({"adjustments": notes} if notes else {}) | eng_note,
                             "source": source, "page": page.number + 1,
                         })
     return rows, warnings
@@ -855,6 +898,8 @@ def parse_solid(path: str, source: str) -> Tuple[List[Dict], List[str]]:
             head = " ".join(text.split("\n")[:6])
             if "Cutting data recommendations" in text and "Drill diameter" in text and "MC code" in text:
                 r, w = parse_drill_brochure_page(page, source)
+            elif "CoroMill® Dura" in text and "MC No." in text and "m/min" in text and "fz" in text:
+                r, w = parse_milling_page(page, source)
             elif "Cutting data" not in head:
                 continue
             elif "CoroDrill® 863" in text and "Peck drilling" in text:
