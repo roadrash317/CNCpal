@@ -885,6 +885,104 @@ def parse_corodrill_452(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Li
 
 
 # ---------------------------------------------------------------------------
+# CoroMill Plura product folders (ball nose C-1040-337, lollipop -350, barrel -368): one table,
+# "Semi-finishing (ae = 0.05 x DC)" with fz as a fraction of DC ("0.004 x DC") and "Finishing
+# (ae = 0.01 x DC)" with one fz range printed rotated in a cell spanning all materials. The table
+# prints no grade or diameters; the folder's own assortment tables give both (ball nose: T2CH;
+# barrel and lollipop: R2AH and T2CH), so the semi-finishing fz is worked out per listed diameter.
+# ---------------------------------------------------------------------------
+PLURA_FOLDER_RE = re.compile(r"CoroMill®\s*Plura®?\s+(ball\s+nose|barrel|lollipop)")
+# 2B284-0300-TA, 2A146-0600A012-RCMD, 2L444-0200-RA0600
+ASSORT_CODE_RE = re.compile(r"^2[A-Z]\d{3}-[\dA-Z]{4,}-[A-Z][A-Z0-9]{1,7}$")
+
+
+def _folder_assortment(doc) -> Tuple[List[str], List[float]]:
+    """Grades and metric diameters from the ordering tables ('2B284-0300-TA T2CH (mm) 3 ...' or
+    'Code Grade DC ...' rows)."""
+    grades, dcs = set(), set()
+    for page in doc:
+        for y, ws in _lines(page):
+            t = [w[4] for w in ws]
+            if not t or not ASSORT_CODE_RE.match(t[0]) or "(inch)" in t:
+                continue
+            # the grade (sometimes printed in the code cell as well), then DC as the first number after it
+            k = next((i for i, x in enumerate(t[1:6], 1) if re.fullmatch(r"[A-Z]\d[A-Z]{2}", x)), None)
+            dc = next((float(x) for x in t[k + 1:k + 4] if NUM_RE.match(x)), None) if k else None
+            if dc is not None:
+                grades.add(t[k])
+                dcs.add(dc)
+    return sorted(grades), sorted(dcs)
+
+
+def parse_plura_folder_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    where = f"page {page.number + 1}"
+    m = PLURA_FOLDER_RE.search(page.get_text()) or PLURA_FOLDER_RE.search(
+        " ".join(p.get_text() for p in page.parent))
+    if m is None:
+        return [], [f"{where}: Plura folder cutting data without a tool name; skipped"]
+    family = f"CoroMill Plura {re.sub(r'\s+', ' ', m.group(1))}"
+    grades, dcs = _folder_assortment(page.parent)
+    if not grades or not dcs:
+        return [], [f"{where}: {family}: no grade / diameters in the folder's assortment; skipped"]
+    L = _lines(page)
+    hdr = next(((y, ws) for y, ws in L if [w[4] for w in ws][:3] == ["ISO", "MC", "code"]), None)
+    cond = next(((y, ws) for y, ws in L if any(w[4] == "Semi-finishing" for w in ws)), None)
+    if hdr is None or cond is None:
+        return [], [f"{where}: {family}: table header not found; skipped"]
+    y0, ws = hdr
+    vc_x = [w[0] for w in ws if w[4] == "vc" and any(v[4] == "m/min" and 0 < v[0] - w[2] < 10 for v in ws)]
+    fz_x = [w[0] for k, w in enumerate(ws) if w[4] == "fz" and not (k + 1 < len(ws) and ws[k + 1][4] == "inch")]
+    hb_x = next(_cx(w) for w in ws if w[4] == "HB")
+    if len(vc_x) != 2 or len(fz_x) != 2:
+        return [], [f"{where}: {family}: expected semi-finishing and finishing columns; skipped"]
+    ops = ["semi-finishing, ae = 0.05 x DC", "finishing, ae = 0.01 x DC"]
+    c = " ".join(w[4] for w in cond[1])
+    found = re.findall(r"(Semi-finishing|Finishing) \(ae = (\d*\.\d+) × DC\)", c)
+    if len(found) == 2:
+        ops = [f"{n.lower()}, ae = {v} x DC" for n, v in found]
+    # Finishing fz: numbers stacked in the rotated cell under the finishing "fz mm" heading
+    fin = sorted(float(w[4]) for y, lws in L if y > y0 for w in lws
+                 if -4 < w[0] - fz_x[1] < 18 and NUM_RE.match(w[4]))
+    rows: List[Dict] = []
+    warnings: List[str] = []
+    if len(fin) != 3:
+        warnings.append(f"{where}: {family}: finishing fz range not read; finishing rows left out")
+    for y, rws in L:
+        mc_w = next((w for w in rws if w[0] < 80 and MC_RE.match(w[4])), None)
+        if mc_w is None or y <= y0:
+            continue
+        hbw = next((w[4] for w in rws if abs(_cx(w) - hb_x) < 14 and re.fullmatch(r"\d+(HRC)?", w[4])), None)
+        hb = float(hbw) if hbw and hbw.isdigit() else None
+        hardness = f"{hb:g} HB" if hb is not None else (hbw.replace("HRC", " HRC") if hbw else "")
+        desc = " ".join(w[4] for w in rws if mc_w[2] + 2 < w[0] < hb_x - 20)
+        vcs = [next((float(w[4]) for w in rws if abs(w[0] - x) < 6 and NUM_RE.match(w[4])), None) for x in vc_x]
+        frac = next((float(w[4]) for w in rws if abs(w[0] - fz_x[0]) < 6 and NUM_RE.match(w[4])), None)
+        has_dc = any(w[4] == "DC" and w[0] > fz_x[0] for w in rws)
+        base = {"brand": BRAND, "catalog_number": "", "tool_family": family, "iso_group": mc_w[4][0],
+                "material_code": mc_w[4], "cmc_no": "", "material": desc, "hardness_hb": hb,
+                "hardness": hardness, "kc1_n_mm2": None, "application": "MILLING", "feed_type": "fz",
+                "values_paired": False, "fn_min_mm_rev": None, "fn_max_mm_rev": None,
+                "vc_at_fn_min_m_min": None, "vc_at_fn_max_m_min": None,
+                "source": source, "page": page.number + 1}
+        note = {"grade_note": f"the table prints no grade; the folder's {family} tools are made in "
+                              f"{' and '.join(grades)}"}
+        for grade in grades:
+            if vcs[0] is not None and frac is not None and has_dc:
+                for dc in dcs:
+                    rows.append(base | {"grade": grade, "operation": ops[0], "dc_min_mm": dc, "dc_max_mm": dc,
+                                        "fn_mid_mm_rev": round(frac * dc, 4), "vc_at_fn_mid_m_min": vcs[0],
+                                        "modifiers": note | {"fz_x_dc": frac, "feed_note":
+                                                             f"fz = {frac} x DC, worked out for this diameter"}})
+            if vcs[1] is not None and len(fin) == 3:
+                rows.append(base | {"grade": grade, "operation": ops[1], "dc_min_mm": None, "dc_max_mm": None,
+                                    "fn_min_mm_rev": fin[0], "fn_mid_mm_rev": fin[1], "fn_max_mm_rev": fin[2],
+                                    "vc_at_fn_mid_m_min": vcs[1],
+                                    "modifiers": note | {"feed_note": "fz range (mm) printed once for all "
+                                                                      "materials and diameters"}})
+    return rows, warnings
+
+
+# ---------------------------------------------------------------------------
 # Whole catalog
 # ---------------------------------------------------------------------------
 def parse_solid(path: str, source: str) -> Tuple[List[Dict], List[str]]:
@@ -896,7 +994,9 @@ def parse_solid(path: str, source: str) -> Tuple[List[Dict], List[str]]:
         for page in doc:
             text = page.get_text().replace("\xa0", " ")
             head = " ".join(text.split("\n")[:6])
-            if "Cutting data recommendations" in text and "Drill diameter" in text and "MC code" in text:
+            if "Cutting data recommendations" in text and "Semi-finishing" in text and "MC code" in text:
+                r, w = parse_plura_folder_page(page, source)
+            elif "Cutting data recommendations" in text and "Drill diameter" in text and "MC code" in text:
                 r, w = parse_drill_brochure_page(page, source)
             elif "CoroMill® Dura" in text and "MC No." in text and "m/min" in text and "fz" in text:
                 r, w = parse_milling_page(page, source)
