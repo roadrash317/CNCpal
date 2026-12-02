@@ -660,6 +660,188 @@ def parse_reaming_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
 
 
 # ---------------------------------------------------------------------------
+# CoroDrill 860 product brochure (e.g. C-1040-342, 860-MM): one table, values as "55-68" with the
+# inch value in brackets on the line below. The brochure's success case names the tool and grade
+# ("860.1-0750-043A1-MM M2BM"); the table is for that tool, so its grade is used.
+# ---------------------------------------------------------------------------
+BROCHURE_TOOL_RE = re.compile(r"\b(8\d\d)\.\d-[\dA-Z]+-[\dA-Z]+-([A-Z]{2})\s+([A-Z]\d[A-Z]{2})\b")
+
+
+def parse_drill_brochure_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    where = f"page {page.number + 1}"
+    text = page.get_text()
+    m = BROCHURE_TOOL_RE.search(text.replace("\n", " "))
+    if m is None:
+        return [], [f"{where}: brochure cutting data without a named tool and grade; skipped"]
+    family, grade = f"CoroDrill {m.group(1)}-{m.group(2)}", m.group(3)
+    L = _lines(page)
+    hdr = next(((y, ws) for y, ws in L if sum(1 for w in ws if DRANGE_RE.match(w[4])) >= 3), None)
+    if hdr is None:
+        return [], [f"{where}: {family}: drill diameter header not found; skipped"]
+    y0, ws = hdr
+    cols = [(_cx(w), *map(float, DRANGE_RE.match(w[4]).groups())) for w in ws if DRANGE_RE.match(w[4])]
+    notes = {}
+    # Inch ranges printed under each metric range: '(0.237-0.393)'
+    inch = next(([(_cx(w), *map(float, re.match(r"^\((\d*\.\d+)-(\d*\.\d+)\)$", w[4]).groups()))
+                  for w in iws if re.match(r"^\(\d*\.\d+-\d*\.\d+\)$", w[4])]
+                 for iy, iws in L if 0 < iy - y0 < 12
+                 and any(re.match(r"^\(\d*\.\d+-\d*\.\d+\)$", w[4]) for w in iws)), [])
+    for k in range(1, len(cols) - 1):
+        cx, d0, d1 = cols[k]
+        if (d0, d1) == cols[k - 1][1:] and len(inch) == len(cols):
+            # A range printed twice ("3.00-6.00" over "(0.237-0.393)"): the inch heading gives
+            # the real band, which meets its neighbours.
+            lo, hi = inch[k][1] * 25.4, inch[k][2] * 25.4
+            nd0, nd1 = round(cols[k - 1][2] + 0.01, 2), round(cols[k + 1][1] - 0.01, 2)
+            if abs(lo - nd0) < 0.1 and abs(hi - nd1) < 0.1:
+                cols[k] = (cx, nd0, nd1)
+                notes[k] = (f"heading misprinted as {d0:.2f}-{d1:.2f} mm; the inch heading "
+                            f"({inch[k][1]}-{inch[k][2]} in) gives {nd0:.2f}-{nd1:.2f} mm")
+    hb_x = next((_cx(w) for y, lws in L if abs(y - y0) < 10 for w in lws if w[4] == "HB"), None)
+    rows: List[Dict] = []
+    warnings: List[str] = []
+    for y, rws in L:
+        mc_w = next((w for w in rws if w[0] < 80 and MC_RE.match(w[4])), None)
+        if mc_w is None:
+            continue
+        vals = [vws for vy, vws in L if 0 < y - vy < 6 and any(PAIR_RE.match(w[4]) for w in vws)]
+        if len(vals) != 1:
+            warnings.append(f"{where}: {family} {mc_w[4]}: values line not found; row skipped")
+            continue
+        speed = [w for w in vals[0] if PAIR_RE.match(w[4]) and _cx(w) < cols[0][0] - 25]
+        vc = _values(speed)
+        hb = next((float(w[4]) for w in rws if hb_x and abs(_cx(w) - hb_x) < 12 and w[4].isdigit()), None)
+        desc = " ".join(w[4] for w in rws if mc_w[2] + 2 < w[0] < (hb_x or 150) - 15)
+        if vc is None:
+            warnings.append(f"{where}: {family} {mc_w[4]}: speed not read; row skipped")
+            continue
+        cells = _assign([w for w in vals[0] if _cx(w) >= cols[0][0] - 25], cols)
+        for k, ((cx, d0, d1), cell) in enumerate(zip(cols, cells)):
+            fn = _values(cell)
+            if fn is None:
+                continue
+            rows.append({
+                "brand": BRAND, "grade": grade, "catalog_number": "", "tool_family": family,
+                "operation": "", "iso_group": mc_w[4][0], "material_code": mc_w[4], "cmc_no": "",
+                "material": desc, "hardness_hb": hb, "hardness": f"{hb:g} HB" if hb is not None else "",
+                "kc1_n_mm2": None, "application": "DRILLING", "feed_type": "fn", "values_paired": False,
+                "dc_min_mm": d0, "dc_max_mm": d1,
+                "fn_min_mm_rev": fn[0], "fn_mid_mm_rev": fn[1], "fn_max_mm_rev": fn[2],
+                "vc_at_fn_min_m_min": vc[0], "vc_at_fn_mid_m_min": vc[1], "vc_at_fn_max_m_min": vc[2],
+                "modifiers": {"note": "speeds and feeds are independent min / max ranges",
+                              "grade_note": f"the table prints no grade; the brochure's tool is {grade}"}
+                             | ({"diameter_note": notes[k]} if k in notes else {}),
+                "source": source, "page": page.number + 1,
+            })
+    return rows, warnings
+
+
+# ---------------------------------------------------------------------------
+# CoroDrill 863 (composite stacks) and 452: no material codes, only ISO groups or material names.
+# The ISO letter is stored as the material code (as for Kennametal's groups); the 863 tool code or
+# resin type is the operation.
+# ---------------------------------------------------------------------------
+def _simple_row(family, operation, iso, material, vc, fn, page, source, mods, dc=(None, None)):
+    return {
+        "brand": BRAND, "grade": family, "catalog_number": "", "tool_family": family,
+        "operation": operation, "iso_group": iso, "material_code": iso, "cmc_no": "",
+        "material": material, "hardness_hb": None, "hardness": "", "kc1_n_mm2": None,
+        "application": "DRILLING", "feed_type": "fn", "values_paired": False,
+        "dc_min_mm": dc[0], "dc_max_mm": dc[1],
+        "fn_min_mm_rev": fn[0], "fn_mid_mm_rev": fn[1], "fn_max_mm_rev": fn[2],
+        "vc_at_fn_min_m_min": vc[0], "vc_at_fn_mid_m_min": vc[1], "vc_at_fn_max_m_min": vc[2],
+        "modifiers": {"grade_note": GRADE_NOTE} | mods,
+        "source": source, "page": page.number + 1,
+    }
+
+
+def parse_corodrill_863_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    where = f"page {page.number + 1}"
+    L = _lines(page)
+    rows: List[Dict] = []
+    warnings: List[str] = []
+    # 1) Per tool and ISO group: speed range, feed range, peck drilling yes/no
+    groups = next(([(_cx(w), w[4]) for w in ws] for y, ws in L
+                   if len(ws) >= 3 and all(w[4] in "PMKNSHO" and len(w[4]) == 1 for w in ws)), [])
+    tools = [(k, ws[0][4]) for k, (y, ws) in enumerate(L) if ws and re.match(r"^863\.\d-", ws[0][4])]
+    for k, tool in tools:
+        block = L[k:k + 3]
+        line = {lab: ws for _, ws in block for lab in ("vc", "fn", "Peck") if any(w[4] == lab for w in ws)}
+        if set(line) != {"vc", "fn", "Peck"}:
+            warnings.append(f"{where}: CoroDrill 863 {tool}: vc / fn / peck drilling lines not found; skipped")
+            continue
+        for gx, iso in groups:
+            near = lambda ws: next((w[4] for w in ws if abs(_cx(w) - gx) < 30 and w[0] > 200), None)
+            v, f, p = near(line["vc"]), near(line["fn"]), near(line["Peck"])
+            if v is None or f is None:
+                continue
+            vc, fn = _values([(0, 0, 0, 0, v)]), _values([(0, 0, 0, 0, f)])
+            if vc is None or fn is None:
+                continue
+            rows.append(_simple_row("CoroDrill 863", tool, iso, f"ISO {iso}", vc, fn, page, source,
+                                    {"peck_drilling": p == "Yes", "note": "composite / metal stacks: use the "
+                                     "slowest parameters through the whole stack"}))
+    # 2) Solid carbide drill for resins: Min. / Rec. / Max speed and feed per drill diameter
+    head = next(((y, ws) for y, ws in L if [w[4] for w in ws][:4] == ["3", "6", "8", "10"]), None)
+    if head is not None:
+        cols = [(_cx(w), float(w[4]), float(w[4])) for w in head[1]]
+        material, sets = "", {}
+        for y, ws in L:
+            if y <= head[0]:
+                continue
+            lab = next((w[4] for w in ws if w[4] in ("Min.", "Rec.", "Max")), None)
+            if lab is None:
+                continue
+            name = " ".join(w[4] for w in ws if 60 < w[0] < 240)
+            if name:
+                material = name
+            nums = [w for w in ws if NUM_RE.match(w[4])]
+            vc_w = [w for w in nums if 260 < w[0] < 310]
+            feeds = _assign([w for w in nums if w[0] > 320], cols)
+            sets.setdefault(material, {})[lab] = (float(vc_w[0][4]) if vc_w else None,
+                                                  [float(c[0][4]) if len(c) == 1 else None for c in feeds])
+        for material, s_ in sets.items():
+            if set(s_) != {"Min.", "Rec.", "Max"}:
+                warnings.append(f"{where}: CoroDrill 863 solid carbide drill, {material}: "
+                                f"min / rec / max rows incomplete; skipped")
+                continue
+            vc = tuple(s_[k][0] for k in ("Min.", "Rec.", "Max"))
+            for c, (cx, d, _) in enumerate(cols):
+                fn = tuple(s_[k][1][c] for k in ("Min.", "Rec.", "Max"))
+                rows.append(_simple_row("CoroDrill 863 solid carbide drill", material, "O", material, vc, fn,
+                                        page, source, {"unit_note": "metric table; the feed label prints inch/rev"},
+                                        dc=(d, d)))
+    return rows, warnings
+
+
+DRILL_452_ISO = {"CFRP": "O", "Aluminum": "N", "Titanium": "S", "Stainless": "M"}
+
+
+def parse_corodrill_452(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    L = _lines(page)
+    top = next((y for y, ws in L if _clean(" ".join(w[4] for w in ws)) == "CoroDrill 452"), None)
+    if top is None:
+        return [], []
+    hdr = next(((y, ws) for y, ws in L if y > top and any(w[4] == "mm/rev" for w in ws)), None)
+    if hdr is None:
+        return [], [f"page {page.number + 1}: CoroDrill 452 table header not found; skipped"]
+    vc_x = next(w[0] for w in hdr[1] if w[4] == "vc")
+    fn_x = next(w[0] for w in hdr[1] if w[4] == "fn")
+    rows = []
+    for y, ws in L:
+        if y <= hdr[0] or not ws or ws[0][4] not in DRILL_452_ISO:
+            continue
+        vc = next((float(w[4]) for w in ws if abs(w[0] - vc_x) < 20 and NUM_RE.match(w[4])), None)
+        fn = next((float(w[4]) for w in ws if abs(w[0] - fn_x) < 20 and NUM_RE.match(w[4])), None)
+        if vc is None or fn is None:
+            continue
+        name = " ".join(w[4] for w in ws if w[0] < 150)
+        rows.append(_simple_row("CoroDrill 452", "", DRILL_452_ISO[ws[0][4]], name, (None, vc, None),
+                                (None, fn, None), page, source, {}))
+    return rows, []
+
+
+# ---------------------------------------------------------------------------
 # Whole catalog
 # ---------------------------------------------------------------------------
 def parse_solid(path: str, source: str) -> Tuple[List[Dict], List[str]]:
@@ -669,11 +851,15 @@ def parse_solid(path: str, source: str) -> Tuple[List[Dict], List[str]]:
     warnings: List[str] = []
     with pymupdf.open(path) as doc:
         for page in doc:
-            text = page.get_text()
+            text = page.get_text().replace("\xa0", " ")
             head = " ".join(text.split("\n")[:6])
-            if "Cutting data" not in head:
+            if "Cutting data recommendations" in text and "Drill diameter" in text and "MC code" in text:
+                r, w = parse_drill_brochure_page(page, source)
+            elif "Cutting data" not in head:
                 continue
-            if "Cutting speed recommendations" in text and "Feed recommendations" in text and "CoroMill" in text:
+            elif "CoroDrill® 863" in text and "Peck drilling" in text:
+                r, w = parse_corodrill_863_page(page, source)
+            elif "Cutting speed recommendations" in text and "Feed recommendations" in text and "CoroMill" in text:
                 r, w = parse_milling_page(page, source)
             elif "thread milling cutting data" in text:
                 r, w = parse_thread_milling_page(page, source)
@@ -684,6 +870,8 @@ def parse_solid(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                 right = nxt if nxt is not None and "Drill diameter" in nxt.get_text() \
                     and "MC No." not in nxt.get_text() else None
                 r, w = parse_drilling_page(page, source, right)
+                r2, w2 = parse_corodrill_452(page, source)
+                r, w = r + r2, w + w2
             elif "CoroTap" in text and "ULDR" in text:
                 r, w = parse_tapping_page(page, source)
             elif "CoroReamer" in text and "Application" in text:

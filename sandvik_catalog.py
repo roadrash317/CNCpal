@@ -20,7 +20,9 @@ BRAND = "Sandvik Coromant"
 
 ISO_GROUPS = set("PMKNSHO")
 # Insert grade as printed in insert-table headers, e.g. 4325, H13A, S05F, CB7015, CD10, GC1125
-GRADE_RE = re.compile(r"^(?:GC|CT|CB|CC|CD)?\d{2,4}[A-Z]?$|^H1\dA$|^S05F$|^H10F?$|^[A-Z]{1,2}\d{2,4}[A-Z]?$")
+# 2026 solid carbide grades: X2BM, M2BM, P2BM, N1PR, T2CH, X1AH (letter, digit, two letters)
+GRADE_RE = re.compile(r"^(?:GC|CT|CB|CC|CD)?\d{2,4}[A-Z]?$|^H1\dA$|^S05F$|^H10F?$|^[A-Z]{1,2}\d{2,4}[A-Z]?$"
+                      r"|^[A-Z]\d[A-Z]{2}$")
 # ISO turning insert code: CNMG 12 04 08-WM, DCMT 11 T3 04-PF, VBMT 16 04 04-MM, RCMX 32 09 M0
 ISO_CODE_RE = re.compile(r"^([A-Z]{4}) (\d{2}) ([0-9T]\d|\d[0-9T]) (\w{2}(?:[-\w]*)?)$")
 TRIPLE_RE = re.compile(r"^\d*\.?\d+-\d*\.?\d+-\d*\.?\d+$")
