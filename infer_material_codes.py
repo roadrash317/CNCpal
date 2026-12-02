@@ -137,7 +137,10 @@ def main() -> None:
     if dry:
         return
     # only this script's own rows: other inferred rows (e.g. WIDIA's, from load_widia.py) stay
-    db.table("material_codes").delete().eq("inferred", True).in_("brand", list(TARGETS)).execute()
+    # only this script's own rows (each brand's target scheme): other inferred rows (WIDIA's from
+    # load_widia.py, Seco's old-SMG crosswalk from map_old_smg.py) stay
+    for brand, scheme in TARGETS.items():
+        db.table("material_codes").delete().eq("inferred", True).eq("brand", brand).eq("scheme", scheme).execute()
     upsert_rows(db, "material_codes", rows, ["brand", "scheme", "code", "wnr"])
     upsert_rows(db, "materials", [m | {"family": family[m["wnr"]]} for m in
                                   fetch_all(db, "materials", "wnr,din_en,aisi_sae,uns,jis,bs,ss,afnor,uni,une,names,search_text")],
