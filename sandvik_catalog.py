@@ -184,7 +184,14 @@ def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
     rows: List[Dict] = []
     application = _page_title(lines) or _application_from_header(lines)
     family = ""
-    for y, ws in lines[:8]:
+    if not _page_title(lines):
+        # 2026 catalogs: the running header is a section name ("Tapping tools | CoroTap 200"); the
+        # product is the page title under it, sometimes on two lines
+        # ("CoroMill Plura, solid carbide end mill for heavy duty" / "milling").
+        title = [w[4] for y, ws in lines if 55 <= y <= 100 for w in ws]
+        if title and title[0].startswith(("Coro", "T-Max", "Silent", "Prime", "M670")):
+            family = re.sub(r"\s+", " ", " ".join(title).replace("®", "").replace("™", "")).strip()
+    for y, ws in ([] if family else lines[:8]):
         t = " ".join(w[4] for w in ws).replace("®", "")
         if (" insert" in t or " tool for " in t) and len(t) < 90 and not t.startswith(("Inserts", "Cutting")):
             family = t.strip()
