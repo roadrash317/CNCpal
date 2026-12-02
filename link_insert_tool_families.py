@@ -37,8 +37,10 @@ def link(db, brand: str, rows):
         for r in rows:
             r["tool_families"] = load_kennametal_inserts.tool_families(r)
     elif brand == "ISCAR":
+        # the turning inserts built from insert_feed_ranges; load_iscar_tools.py links the rest itself
         for r in rows:
-            r["tool_families"] = iscar_inserts.TABLES.get(r["application"], [])
+            if r["application"] == "GENERAL TURNING":
+                r["tool_families"] = iscar_inserts.TABLES["GENERAL TURNING"]
     elif brand == "Widia":
         load_widia_inserts.link_tool_families(rows, fetch_all(db, "cutting_data", "application,tool_family",
                                                               brand=brand))
