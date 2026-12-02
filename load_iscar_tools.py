@@ -16,7 +16,8 @@ from infer_material_codes import fetch_all
 from iscar_products import parse_iscar_products
 from iscar_tools import BRAND, build_rows
 
-DEFAULT_APP = [("HOLE", "DRILLING"), ("MILL", "MILLING"), ("THREAD", "THREAD TURNING"), ("TURN", "GENERAL TURNING")]
+DEFAULT_APP = [("HOLE", "DRILLING"), ("DRILL", "DRILLING"), ("MILL", "MILLING"), ("THREAD", "THREAD TURNING"),
+               ("TURN", "GENERAL TURNING")]
 
 
 def main() -> None:

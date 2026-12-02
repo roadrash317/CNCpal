@@ -63,7 +63,10 @@ RULES: List[Rule] = [
     ("DRILLING", "COMBI-CHAM Cutting Parameters", "family", _t(r"COMBI-CHAM")),
     ("DRILLING", "DR-TWIST Cutting Parameters", "family", _t(r"DR-TWIST|\bDR Drill")),
     ("DRILLING", "GD-DH (10.00-11.50mm)", "family", _t(r"GD-DH")),
-    ("DRILLING", "DEEP DRILLING - BTA SYSTEM", "family", _t(r"\bBTA\b")),
+    ("DRILLING", "DEEP DRILLING - BTA SYSTEM", "family", _t(r"\bBTA\b|Single Tube Drill|\bSTS\b")),
+    ("DRILLING", "GD-DH (10.00-11.50)", "family", _t(r"GD-DH")),
+    ("DRILLING", "ICN Inserts", "family", _c(r"^ICN ")),
+    ("REAMING", "H-REAM Cutting Conditions", "family", _t(r"H-REAM")),
     ("DRILLING", "MNSNT", "family", _c(r"^MNSNT")),
     ("DRILLING", "Recommended Cutting Conditions for XCMT-MF Inserts", "grade", _c(r"^XCMT .*-MF")),
     # reaming
