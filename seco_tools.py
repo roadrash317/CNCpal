@@ -202,3 +202,34 @@ def build_rows(products: List[Dict], cutting: List[Dict], source_of: Dict[str, s
         if not done:
             stats["unmatched"] += 1
     return rows, stats
+
+
+def build_endmill_rows(products: List[Dict], cutting: List[Dict], source: str) -> Tuple[List[Dict], Dict]:
+    """Solid End Mills catalog: the cutting data's grade is the end mill (JS554, ST5551, JS754-3C ...);
+    a product matches the longest grade its code starts with (followed by the diameter or '-'), and the
+    -2C / -3C variants by the number of teeth in the code (.0Z3)."""
+    fams: Dict[str, Set[str]] = {}
+    for c in cutting:
+        if c["application"] == "MILLING" and c["source"] == source:
+            fams.setdefault(c["grade"], set()).add(c["tool_family"])
+    grades = sorted(fams, key=len, reverse=True)
+    rows, stats = [], {"matched": 0, "unmatched": 0}
+    for p in products:
+        code = p["code"]
+        # followed by the diameter or '-' (JS554030..., C5121-060...), or by the shank code (XSE550E10...)
+        g = next((g for g in grades if code.startswith(g) and re.match(r"[\d\-]" if len(g) < 6 else r".",
+                                                                       code[len(g):len(g) + 1] or "-")), None)
+        if g is None:
+            stats["unmatched"] += 1
+            continue
+        teeth = re.search(r"\.0Z(\d)", code)
+        for v in (f"{g}-{teeth.group(1)}C", f"{g}_{teeth.group(1)}C") if teeth else ():
+            if v in fams:
+                g = v
+        stats["matched"] += 1
+        rows.append({"brand": BRAND, "iso_code": code, "ansi_code": "", "insert_shape": "", "chipbreaker": "",
+                     "corner_radius_mm": None, "grade": g, "iso_group": "", "recommendation": "",
+                     "product_family": p["title"][:200], "application": "MILLING", "insert_size": "",
+                     "dc_min_mm": p["dc_mm"], "dc_max_mm": p["dc_mm"], "tool_families": sorted(fams[g]),
+                     "source": source, "page": p["page"]})
+    return rows, stats
