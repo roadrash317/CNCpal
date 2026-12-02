@@ -59,4 +59,4 @@ pip install -r requirements.txt
 | Other text PDF catalogs | `python ingest.py catalog.pdf` | GPT-4o |
 
 Add `--dry-run` to `load_sandvik.py` or `import_csv.py` to preview without writing.
-Only page text is read; images are never extracted or sent anywhere. Catalog PDFs are large, so keep them out of git.
+Only page text is read; images are never extracted or sent anywhere. Catalog PDFs are large, so keep them out of git. They are kept in Google Drive; `catalogs.csv` lists each one (brand, Drive ID, size, loader command) and `python fetch_catalogs.py OUT_DIR [brand ...]` downloads them.
