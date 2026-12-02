@@ -99,7 +99,10 @@ def _value_columns(rows, kind: str) -> List[float]:
             cols[-1].append(x)
         else:
             cols.append([x])
-    return [sum(c) / len(c) for c in cols if len(c) >= 2]
+    # a column needs values from two rows, so stray matches don't make one; a table with a single row
+    # (the turning guide's ISO M line: group 14 only) keeps its one-value columns
+    need = 2 if len({y for y, _, _ in rows}) > 1 else 1
+    return [sum(c) / len(c) for c in cols if len(c) >= need]
 
 
 def parse_speed_table_page(page: pymupdf.Page, prev: Optional[pymupdf.Page], source: str,

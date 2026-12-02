@@ -49,7 +49,10 @@ def link_tool_families(rows, cutting) -> None:
         elif r["application"] == "PARTING AND GROOVING" and "WGC" in r["product_family"]:
             # the catalog's one grooving speed table is for the WGC cut-off inserts
             r["tool_families"] = sorted(families["PARTING AND GROOVING"])
-        else:      # other grooving, threading: the catalog prints no speeds for them
+        elif r["application"] == "THREAD TURNING":
+            # the threading catalog's speed chart (load_widia_threading.py) covers its TN grades
+            r["tool_families"] = sorted(families["THREAD TURNING"])
+        else:      # other grooving: the catalog prints no speeds for them
             r["tool_families"] = []
 
 
