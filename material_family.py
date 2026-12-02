@@ -10,6 +10,7 @@ Families: unalloyed, free_cutting, low_alloy, high_alloy, stainless_ferritic_mar
 stainless_austenitic, stainless_duplex, cast_steel, gray_iron, nodular_iron, malleable_iron,
 cgi_iron, aluminium, copper, nickel_base, cobalt_base, titanium, iron_base_heat_resistant.
 """
+import collections
 import re
 from typing import Dict, Optional
 
@@ -23,16 +24,19 @@ def _elements(symbols: str):
     return re.findall(r"[A-Z][a-z]?", symbols)
 
 
-def _stainless_kind(cr: float, ni: float, mo: float, n_present: bool) -> str:
+def _stainless_kind(cr: float, ni: float, mo: float, n_present: bool, mn: float = 0.0) -> str:
+    if cr <= 14:
+        return "stainless_ferritic_martensitic"      # 13 % Cr: martensitic, also with Ni (13-4, 13-8 PH)
     if ni >= 3.5 and cr >= 21 and ni <= 8 and (n_present or mo >= 2.5):
         return "stainless_duplex"
-    if ni >= 6:
-        return "stainless_austenitic"
+    if ni >= 6 or mn >= 5:
+        return "stainless_austenitic"                # Mn stands in for Ni: 201 (CrMnNi17-7-5), 21-9
     return "stainless_ferritic_martensitic"
 
 
 def decode_en(name: str) -> Optional[Dict]:
-    s = name.replace(" ", "").replace("EN-", "EN").strip()
+    # spaced designations: "X 5 CrNiMo 17 12 2" -> X5CrNiMo17-12-2 (numbers kept apart)
+    s = re.sub(r"(?<=\d)\s+(?=\d)", "-", name.strip()).replace(" ", "").replace("EN-", "EN").strip()
     if not s:
         return None
     u = s.upper()
@@ -65,7 +69,7 @@ def decode_en(name: str) -> Optional[Dict]:
         cr, ni, mo = content.get("Cr", 0.0), content.get("Ni", 0.0), content.get("Mo", 0.0)
         carbon = int(m.group(2)) / 100
         if cr >= 10.5:
-            fam = _stainless_kind(cr, ni, mo, "N" in elems)
+            fam = _stainless_kind(cr, ni, mo, "N" in elems, content.get("Mn", 0.0))
         elif ni >= 25 or cr >= 15:
             fam = "iron_base_heat_resistant"
         else:
@@ -204,6 +208,25 @@ def decode(material: Dict) -> Dict:
         # refine within the number's family using the name's chemistry, never across families
         fam = base["family"]
         out = dict(base, decoded_from=f"W.-Nr. {material['wnr']}")
+        if fam in ("stainless_austenitic", "stainless_ferritic_martensitic"):
+            # the number group can't tell duplex from austenitic, nor all martensitic grades; the names
+            # can, but single names are misprinted (Sandvik's 316: X5CrNiMo17-2-2; ISCAR's 1.4435:
+            # 18-4-3), so every name the brands print votes and a tie keeps the number's family
+            votes, first = collections.Counter(), {}
+            for c in [material.get("din_en", "")] + [part for b in ("sandvik", "seco", "iscar", "kennametal")
+                                                      for k in ("din_en", "en", "din")
+                                                      for part in str(names.get(b, {}).get(k, "") or "").split(";")]:
+                r = decode_en(c) if c.strip() else None
+                if r and r["family"].startswith("stainless"):
+                    votes[r["family"]] += 1
+                    first.setdefault(r["family"], (r, c))
+            if votes:
+                top = votes.most_common()
+                win = top[0][0] if len(top) == 1 or top[0][1] > top[1][1] else fam
+                if win in first:
+                    r, c = first[win]
+                    out.update(r, decoded_from=f"W.-Nr. {material['wnr']} + names ({dict(votes)})")
+            return out
         for c in [material.get("din_en", "")] + [names.get(b, {}).get(k, "") for b in ("sandvik", "seco", "kennametal")
                                                   for k in ("din_en", "en", "din")]:
             r = decode_en(c) if c else None
