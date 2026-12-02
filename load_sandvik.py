@@ -20,7 +20,19 @@ import sys
 from cncpal_common import CUTTING_DATA_KEY, INSERTS_KEY, check_cutting_row, get_supabase, upsert_rows
 from sandvik_catalog import parse_catalog
 from sandvik_drilling import apply_drill_diameters, parse_drilling
-from sandvik_solid import parse_solid
+from sandvik_solid import expand_tap_grades, parse_solid
+
+
+def sold_taps(db) -> list:
+    """(ordering code, grade) for every Sandvik tap in the inserts table."""
+    out, start = [], 0
+    while True:
+        page = (db.table("inserts").select("iso_code,grade").eq("brand", "Sandvik Coromant")
+                .eq("application", "TAPPING").range(start, start + 999).execute().data)
+        out += [(r["iso_code"], r["grade"]) for r in page]
+        if len(page) < 1000:
+            return out
+        start += 1000
 
 
 def main() -> None:
@@ -37,6 +49,11 @@ def main() -> None:
     cutting += drilling
     warnings += drill_warnings
     solid, solid_warnings = parse_solid(path, source)
+    if any(r.get("modifiers", {}).get("tap_lines") and r["grade"] == r["tool_family"] for r in solid):
+        sold = sold_taps(get_supabase())
+        solid, expanded = expand_tap_grades(solid, sold)
+        print(f"Gave {expanded} tap rows without a grade the grades their tap line is sold in "
+              f"({len(sold)} taps in the inserts table)")
     cutting += solid
     warnings += solid_warnings
     for w in warnings:

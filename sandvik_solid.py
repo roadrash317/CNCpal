@@ -513,6 +513,10 @@ def parse_drilling_page(page: pymupdf.Page, source: str,
 # ("T300-NM D150"); a single tap line over the whole table ("T200-XM") applies to every group.
 # The feed is the thread pitch, so no feed is stored.
 TAP_LINE_RE = re.compile(r"^T\d{3}-[A-Z]{2}$")
+# Tap lines and tool codes named over a column (T200-XM, T400-NM, T300-XM100AL): the column's speeds
+# are for taps whose ordering code starts with one of them (modifiers.tap_lines; the
+# insert_cutting_data view matches on it).
+TAP_CODE_RE = re.compile(r"^T\d{3}-[A-Z]{2}[A-Z0-9]*$")
 # Tap grades are A-D and F codes (B110, C145, D150, F125); E codes (E616, E003) are tap types.
 TAP_GRADE_RE = re.compile(r"^[A-DF]\d{3}\*?(?:/[A-DF]\d{3}\*?)*$")
 
@@ -594,6 +598,7 @@ def parse_tapping_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             for g, subcols in enumerate(groups):
                 grades = [x.rstrip("*") for lab in labels[g] if TAP_GRADE_RE.match(lab) for x in lab.split("/")]
                 types = [lab for lab in labels[g] if not TAP_GRADE_RE.match(lab)]
+                lines_ = sorted({lab for lab in types if TAP_CODE_RE.match(lab)})
                 for sx, depth in subcols:
                     v = next((w[4] for w in rws if abs(_cx(w) - sx) < 9 and (NUM_RE.match(w[4]) or w[4] == "-")), None)
                     if v is None or v == "-":
@@ -612,6 +617,7 @@ def parse_tapping_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                             "modifiers": ({} if grades else {"grade_note": GRADE_NOTE})
                                          | {"feed_note": "feed = thread pitch", "thread_depth_x_td": float(depth)}
                                          | ({"tap_types": types} if types else {})
+                                         | ({"tap_lines": lines_} if lines_ else {})
                                          | ({"tensile_strength_n_mm2": rm} if rm else {})
                                          | ({"tool_line": kind} if kind else {}),
                             "source": source, "page": page.number + 1,
@@ -1050,3 +1056,27 @@ def _dedupe(rows: List[Dict], warnings: List[str]) -> Tuple[List[Dict], List[str
             warnings.append(f"page {r['page']}: {r['tool_family']} {r['material_code']} {r['hardness']} "
                             f"{r['dc_min_mm']}-{r['dc_max_mm']} mm printed twice with different values; left out")
     return out, warnings
+
+
+
+def expand_tap_grades(rows: List[Dict], sold: List[Tuple[str, str]]) -> Tuple[List[Dict], int]:
+    """Tap columns headed by a tap line but no grade (CoroTap 100 / 400: "T400-NM") have the tool
+    family as their grade, so they can't join a tap. Give them the grades the newer catalogs sell
+    that line in (sold: (ordering code, grade) pairs from the inserts table), one row per grade.
+    Returns (rows, number of rows expanded)."""
+    out, n = [], 0
+    for r in rows:
+        lines_ = r.get("modifiers", {}).get("tap_lines")
+        if r.get("application") != "TAPPING" or not lines_ or r["grade"] != r["tool_family"]:
+            out.append(r)
+            continue
+        grades = sorted({g for code, g in sold if any(code.startswith(t) for t in lines_)})
+        if not grades:
+            out.append(r)
+            continue
+        n += 1
+        for g in grades:
+            out.append(r | {"grade": g, "modifiers": r["modifiers"] | {
+                "grade_note": f"the table prints no grade; these are the grades the newer catalogs sell "
+                              f"{', '.join(lines_)} taps in"}})
+    return out, n
