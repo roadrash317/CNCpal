@@ -20,7 +20,9 @@ BRAND = "Sandvik Coromant"
 
 ISO_GROUPS = set("PMKNSHO")
 # Insert grade as printed in insert-table headers, e.g. 4325, H13A, S05F, CB7015, CD10, GC1125
-GRADE_RE = re.compile(r"^(?:GC|CT|CB|CC|CD)?\d{2,4}[A-Z]?$|^H1\dA$|^S05F$|^H10F?$|^[A-Z]{1,2}\d{2,4}[A-Z]?$")
+# 2026 solid carbide grades: X2BM, M2BM, P2BM, N1PR, T2CH, X1AH (letter, digit, two letters)
+GRADE_RE = re.compile(r"^(?:GC|CT|CB|CC|CD)?\d{2,4}[A-Z]?$|^H1\dA$|^S05F$|^H10F?$|^[A-Z]{1,2}\d{2,4}[A-Z]?$"
+                      r"|^[A-Z]\d[A-Z]{2}$")
 # ISO turning insert code: CNMG 12 04 08-WM, DCMT 11 T3 04-PF, VBMT 16 04 04-MM, RCMX 32 09 M0
 ISO_CODE_RE = re.compile(r"^([A-Z]{4}) (\d{2}) ([0-9T]\d|\d[0-9T]) (\w{2}(?:[-\w]*)?)$")
 TRIPLE_RE = re.compile(r"^\d*\.?\d+-\d*\.?\d+-\d*\.?\d+$")
@@ -31,8 +33,10 @@ MC_RE = re.compile(r"^[PMKNSHO]\d+\.\d+\.?[A-Z]\.[A-Z]{2}$")
 def _normalize_mc(code: str) -> str:
     return re.sub(r"^([A-Z]\d+\.\d+)([A-Z]\.)", r"\1.\2", code)
 CMC_RE = re.compile(r"^\d{2}\.\d{1,3}$")
-STARS = {"★": "recommended", "✩": "complementary"}
-STAR_CHARS = set(STARS) | {"●", "○"}
+# 2023 catalogs: ★ = recommended, ✩ = complementary. 2026 catalogs: ● = first choice, ○ = good choice,
+# stored the same way. The 2023 catalogs print no ●/○, so the two never mix.
+STARS = {"★": "recommended", "✩": "complementary", "●": "recommended", "○": "complementary"}
+STAR_CHARS = set(STARS)
 
 Word = Tuple[float, float, float, float, str]  # x0, y0, x1, y1, text
 
@@ -161,12 +165,35 @@ def _is_code_header(ws: List[Word]) -> Optional[float]:
     return None
 
 
+# 2026 catalogs head each page with a mixed-case section name instead of a capitalised one,
+# e.g. "Groove milling tools | CoroMill 331", "Parting and grooving tools | CoroCut 2",
+# "Tapping tools | CoroTap 300". First match wins, so "Groove milling" is MILLING, not grooving.
+HEADER_APPLICATIONS = [
+    ("milling", "MILLING"),
+    ("parting", "PARTING AND GROOVING"), ("grooving", "PARTING AND GROOVING"), ("corocut", "PARTING AND GROOVING"),
+    ("drilling", "DRILLING"), ("tapping", "TAPPING"), ("reaming", "REAMING"), ("boring", "BORING"),
+    ("threading", "THREAD TURNING"), ("thread turning", "THREAD TURNING"), ("turning", "GENERAL TURNING"),
+]
+
+
+def _application_from_header(lines) -> str:
+    header = " ".join(w[4] for y, ws in lines[:4] if y < 45 for w in ws).lower()
+    return next((app for key, app in HEADER_APPLICATIONS if key in header), "")
+
+
 def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
     lines = [(y, _split_stars(ws)) for y, ws in _lines(page)]
     rows: List[Dict] = []
-    application = _page_title(lines)
+    application = _page_title(lines) or _application_from_header(lines)
     family = ""
-    for y, ws in lines[:8]:
+    if not _page_title(lines):
+        # 2026 catalogs: the running header is a section name ("Tapping tools | CoroTap 200"); the
+        # product is the page title under it, sometimes on two lines
+        # ("CoroMill Plura, solid carbide end mill for heavy duty" / "milling").
+        title = [w[4] for y, ws in lines if 55 <= y <= 100 for w in ws]
+        if title and title[0].startswith(("Coro", "T-Max", "Silent", "Prime", "M670")):
+            family = re.sub(r"\s+", " ", " ".join(title).replace("®", "").replace("™", "")).strip()
+    for y, ws in ([] if family else lines[:8]):
         t = " ".join(w[4] for w in ws).replace("®", "")
         if (" insert" in t or " tool for " in t) and len(t) < 90 and not t.startswith(("Inserts", "Cutting")):
             family = t.strip()
@@ -204,7 +231,8 @@ def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
         if len(grade_cols) < 1:
             continue
         col_group = (_groups_from_cells(page, grade_cols, label_words)
-                     or _groups_from_rules(page, grade_cols, label_words))
+                     or _groups_from_rules(page, grade_cols, label_words)
+                     or _groups_from_cells(page, grade_cols, label_words, tall=True))
         if col_group is None and label_words:
             # No coloured cells or group rules to go by. Estimating from label positions has put
             # grades in the wrong group before, so leave the table out rather than guess.
@@ -270,15 +298,24 @@ def parse_insert_page(page: pymupdf.Page, source: str) -> List[Dict]:
     return rows
 
 
-def _groups_from_cells(page: pymupdf.Page, grade_cols, label_words: List[Word]) -> Optional[List[str]]:
+def _groups_from_cells(page: pymupdf.Page, grade_cols, label_words: List[Word],
+                       tall: bool = False) -> Optional[List[str]]:
     """Each ISO letter sits in a coloured header cell spanning exactly its grade columns
-    (P cyan, M yellow, K red, N green, S orange, H grey). Use those cells as the boundaries."""
+    (P cyan, M yellow, K red, N green, S orange, H grey). Use those cells as the boundaries.
+
+    tall=True: the 2026 catalogs colour the whole grade column block of each group, from the ISO
+    letter down through the table, instead of a short header cell. Grey fills (table backgrounds)
+    are left out in that case; ISO H's grey is darker and still counts."""
     if not label_words:
         return None
     cells = []
     for dr in _drawings(page):
         r, fill = dr["rect"], dr.get("fill")
-        if not fill or r.height > 30 or r.width < 5 or fill in ((1.0, 1.0, 1.0), (0.0, 0.0, 0.0)):
+        if not fill or r.width < 5 or fill in ((1.0, 1.0, 1.0), (0.0, 0.0, 0.0)):
+            continue
+        if not tall and r.height > 30:
+            continue
+        if tall and max(fill) - min(fill) < 0.1 and min(fill) > 0.85:
             continue
         cells.append(r)
     spans = []
@@ -712,7 +749,7 @@ def parse_catalog(path: str, source: str) -> Tuple[List[Dict], List[Dict], List[
     with pymupdf.open(path) as doc:
         for page in doc:
             text = page.get_text()
-            if "★" in text or "✩" in text:
+            if any(c in text for c in STARS):
                 inserts += parse_insert_page(page, source)
             # Right-hand pages of a spread repeat only "Cutting data <APPLICATION>" in the header,
             # not "metric values"; treat them as metric when they follow a metric page directly.
