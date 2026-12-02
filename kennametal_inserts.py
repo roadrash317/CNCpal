@@ -39,7 +39,10 @@ def _application(top: str) -> str:
     return "GENERAL TURNING"
 
 
-def parse_insert_page(page: pymupdf.Page, source: str, prev_title: str = "") -> Tuple[List[Dict], List[str]]:
+def parse_insert_page(page: pymupdf.Page, source: str, prev_title: str = "", brand: str = BRAND,
+                      grade_re: re.Pattern = GRADE_RE, order_numbers: bool = False) -> Tuple[List[Dict], List[str]]:
+    """order_numbers: the WIDIA layout, where a sold cell is blank and the order number is printed
+    just above the row, under the grade column."""
     where = f"page {page.number + 1}"
     text = page.get_text()
     if not any(m in text for m in SOLD) or "umber" not in text:
@@ -72,11 +75,12 @@ def parse_insert_page(page: pymupdf.Page, source: str, prev_title: str = "") -> 
         # grade names: vertical in the Master catalogs, horizontal in the Innovations catalogs; a
         # column spans the name's width
         spans = sorted({(round(w[0], 1), round(w[2], 1), w[4]) for y, ws in band for w in ws
-                        if w[0] > 150 and GRADE_RE.match(w[4])})
+                        if w[0] > 150 and grade_re.match(w[4])})
         cols = [(round((a + b) / 2, 1), g) for a, b, g in spans]
         # title: "■ CNMG-MP" (Master) or "Positive Inserts • CCMT-FP" (Innovations), nearest the table
-        title = next((" ".join(w[4] for w in ws if w[4] not in (FIRST, ALT) and not GRADE_RE.match(w[4]))
-                      for y, ws in reversed(band) if ws[0][0] < 120 and len(ws) > 1
+        title = next((" ".join(w[4] for w in ws if w[4] not in (FIRST, ALT) and not grade_re.match(w[4]))
+                      for y, ws in reversed(band) if ws[0][0] < (300 if order_numbers else 120) and len(ws) > 1
+                      and ws[-1][0] < 560
                       and (ws[0][4] in (FIRST, ALT) or any(w[4] == "•" for w in ws))), "")
         if not title:
             # continuation page: "(Groove and Turn • Chip Control — continued)", else the page before's
@@ -117,10 +121,14 @@ def parse_insert_page(page: pymupdf.Page, source: str, prev_title: str = "") -> 
                     j = min(range(len(xs)), key=lambda j: abs(xs[j] - mx))
                     if abs(xs[j] - mx) <= half[j]:
                         grid.setdefault(cols[j][1], {})[iso] = mark
-        for y, ws in table_rows:
+        for i, (y, ws) in enumerate(table_rows):
             cs = codes(ws)
             code, ansi = cs[0], (cs[1] if ansi_col and len(cs) > 1 else "")
             cells = [w for w in ws if (w[4] == "-" or w[4] in SOLD) and w[0] > min(xs) - gap - 20]
+            if order_numbers:
+                above_y = table_rows[i - 1][0] if i else hy
+                cells += [w[:4] + (SOLD[0],) + tuple(w[5:]) for ly, lws in L if above_y < ly < y
+                          for w in lws if re.fullmatch(r"\d{7}", w[4]) and w[0] > min(xs) - gap - 20]
             radius = next((float(w[4].replace(",", ".")) for w in ws[1:] if re_x is not None
                            and abs(_cx(w) - re_x) < 8 and re.fullmatch(r"\d+(,\d+)?", w[4])), None)
             for c in cells:
@@ -132,7 +140,7 @@ def parse_insert_page(page: pymupdf.Page, source: str, prev_title: str = "") -> 
                     continue
                 grade = cols[j][1]
                 shape = re.match(r"^([A-Z]{4})\d", code)
-                base = {"brand": BRAND, "iso_code": code, "ansi_code": ansi,
+                base = {"brand": brand, "iso_code": code, "ansi_code": ansi,
                         "insert_shape": shape.group(1) if shape else "",
                         "chipbreaker": title.split("-", 1)[1] if re.fullmatch(r"[A-Z]{4}-[A-Z0-9]+", title) else "",
                         "corner_radius_mm": radius if radius is not None and radius <= 25 else None, "grade": grade, "product_family": title,

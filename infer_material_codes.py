@@ -28,7 +28,8 @@ ORDER_BY = {"cutting_data": ["id"], "material_codes": ["id"], "materials": ["wnr
             "brand_material_groups": ["brand", "scheme", "code"],
             "brand_code_machinability": ["brand", "scheme", "code"],
             "material_machinability": ["wnr", "condition"],
-            "grade_fit": ["brand", "scheme", "code", "application", "grade"]}   # each table's primary key
+            "grade_fit": ["brand", "scheme", "code", "application", "grade"],
+            "inserts": ["id"]}   # each table's primary key
 
 
 def fetch_all(db, table: str, select: str, **eq) -> List[Dict]:

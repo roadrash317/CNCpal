@@ -69,7 +69,7 @@ def main() -> None:
         db.table("inserts").select("tool_families").limit(1).execute()
     except Exception:      # migration 20261208000000 not applied yet
         print("⚠️ inserts.tool_families doesn't exist yet; loading without it "
-              "(re-run after migration 20261208000000 so the inserts join their grade tables)")
+              "(run python link_insert_tool_families.py once migration 20261208000000 is live)")
         rows = [{k: v for k, v in r.items() if k != "tool_families"} for r in rows]
     upsert_rows(db, "inserts", rows, INSERTS_KEY)
 
