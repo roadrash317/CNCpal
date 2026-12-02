@@ -46,7 +46,7 @@ pip install -r requirements.txt
 ## Loading data
 | Source | Command | Cost |
 |---|---|---|
-| Sandvik Coromant ordering catalog PDF (turning, milling, drilling: CoroDrill 870 / 880 / DS20, Coromant U, trepanning) | `python load_sandvik.py catalog.pdf "Turning tools C-2900-27 (2023)"` | free, no LLM |
+| Sandvik Coromant ordering catalog PDF (turning, milling, drilling: CoroDrill 870 / 880 / DS20, Coromant U, trepanning). The 2026 catalogs (Indexable milling 26.2, Solid round tools 26.1, Parting and grooving 26.1, Latest cutting tools 24.2–26.2) print no cutting speeds, only which grades each insert or tool is sold in (● first choice → `recommended`, ○ good choice → `complementary`); the application comes from the page header. Load older catalogs first so the newest recommendation wins | `python load_sandvik.py catalog.pdf "Turning tools C-2900-27 (2023)"` | free, no LLM |
 | Kennametal catalogs (Vol. 2 rotating tools: end mills, solid and indexable drills; Vol. 1 turning: starting speeds for turning, grooving and threading; Innovations: turning speed tables, end mills) | `python load_kennametal.py catalog.pdf "Kennametal Master Catalog 2018 Vol. 1 Turning Tools (metric)"` | free, no LLM |
 | Seco Tools catalogs (turning; milling; holemaking: solid and indexable drills, reamers, boring speed ranges) | `python load_seco.py --turning t.pdf --milling m.pdf --holemaking h.pdf` | free, no LLM |
 | WIDIA Master Catalog (indexable milling starting speeds, solid end mills, turning starting speeds) | `python load_widia.py catalog.pdf "WIDIA Master Catalog 2022 (metric)"` | free, no LLM |
