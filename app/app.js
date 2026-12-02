@@ -45,6 +45,21 @@
   };
   const BRAND_SHORT = { "Sandvik Coromant": "Sandvik", "Seco Tools": "Seco", "Widia": "WIDIA" };
   const brandShort = (b) => BRAND_SHORT[b] || b;
+
+  // Low-carbon and Ti / Nb-stabilized stainless variants take their base grade's group
+  // (SIBLINGS in infer_material_codes.py; stored with method "crosswalk").
+  const BASE_GRADE = {
+    "1.4306": ["304", "1.4301"], "1.4307": ["304", "1.4301"], "1.4541": ["304", "1.4301"], "1.4550": ["304", "1.4301"],
+    "1.4878": ["321", "1.4541"], "1.4404": ["316", "1.4401"], "1.4571": ["316", "1.4401"], "1.4580": ["316", "1.4401"],
+    "1.4432": ["316 (2.5–3 % Mo)", "1.4436"], "1.4435": ["316 (2.5–3 % Mo)", "1.4436"],
+  };
+  const estNote = (brand, mname, wnr, rows) => {
+    const b = brandShort(brand), base = BASE_GRADE[wnr];
+    if (base && rows.filter((r) => r.code_inferred).every((r) => r.code_method === "crosswalk"))
+      return `${b}'s catalog doesn't list ${mname} by name; CNCpal uses the group of ${base[0]} (W.-Nr. ${base[1]}), ` +
+        `which ${b} does list: low-carbon and stabilized variants cut alike. Treat these numbers as a starting point.`;
+    return `${b}'s catalog doesn't list ${mname} by name; CNCpal placed it in one of the brand's groups from the other brands' groups. Treat these numbers as a starting point.`;
+  };
   const STD_LABEL = { aisi: "AISI / SAE", en: "EN / DIN", wnr: "W.-Nr.", uns: "UNS", jis: "JIS" };
   const vc = (m) => m == null ? null : (settings.inch ? Math.round(m * 3.28084) : Math.round(m));
   const vcUnit = () => settings.inch ? "SFM" : "m/min";
@@ -579,7 +594,7 @@
         h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px" },
           h("h2", { text: `Speeds and feeds in ${mname}` }), h("span", { class: "mono muted", text: `${rowsShown.length} rows` })),
         milling ? engagementPanel(target, setEng) : null,
-        est ? h("p", { class: "note-est", text: `${brandShort(t.brand)}'s catalog doesn't list ${mname} by name; CNCpal placed it in one of the brand's groups from the other brands' groups. Treat these numbers as a starting point.` }) : null,
+        est ? h("p", { class: "note-est", text: estNote(t.brand, mname, wnr, sp) }) : null,
         sp.length ? h("div", { class: "card tablebox" }, toolTable(rowsShown, milling))
           : h("p", { class: "card empty", text: `No catalog speeds for this tool in ${mname}: the brand prints none for this tool family and material, or the tool isn't sold in a grade for it.` }));
     } catch (err) { showError(view, err); }
