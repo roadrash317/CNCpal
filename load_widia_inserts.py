@@ -33,6 +33,8 @@ def link_tool_families(rows, cutting) -> None:
             r["tool_families"] = sorted(t for t in families["MILLING"] if _tokens(t) <= words)
         elif r["application"] == "GENERAL TURNING":
             r["tool_families"] = sorted(families["GENERAL TURNING"])
+        else:      # grooving, threading: no WIDIA cutting data yet
+            r["tool_families"] = []
 
 
 def main() -> None:
