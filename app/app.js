@@ -71,8 +71,8 @@
     return { name: m.wnr, label: "W.-Nr." };
   }
 
-  async function api(fn, params) {
-    const r = await fetch(`${CFG.supabaseUrl}/rest/v1/rpc/${fn}`, {
+  async function api(fn, params, offset) {
+    const r = await fetch(`${CFG.supabaseUrl}/rest/v1/rpc/${fn}` + (offset ? `?offset=${offset}` : ""), {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: CFG.anonKey, Authorization: `Bearer ${CFG.anonKey}` },
       body: JSON.stringify(params || {})
@@ -89,6 +89,119 @@
   function showError(where, err) {
     where.replaceChildren(h("div", { class: "error", role: "alert" },
       "Couldn't reach the CNCpal database (", err.message, "). Check your connection and the key in config.js, then reload."));
+  }
+
+
+  // ---------- milling engagement ----------
+  // Catalogs print milling data for set engagements: ae (width of cut) and ap (depth of cut), both as a
+  // fraction of the cutter diameter D. engOf() reads a row's engagement from how each catalog stores it.
+  const num = (t) => parseFloat(String(t).replace(",", "."));
+  function engOf(op, m) {
+    m = m || {};
+    const o = (op || "").toLowerCase();
+    let ae = m.ae_x_dc != null ? +m.ae_x_dc : m.ae_side_xD != null ? +m.ae_side_xD : m.ae_pct != null ? m.ae_pct / 100 : null;
+    let ap = m.ap_x_dc != null ? +m.ap_x_dc : m.ap_side_xD != null ? +m.ap_side_xD : null;
+    let x;
+    if (ae == null && (x = o.match(/\bae\s*=?\s*([\d.,]+)\s*x\s*d/))) ae = num(x[1]);
+    if (ae == null && (x = o.match(/\bae\s*=?\s*([\d.]+)\s*%\s*-\s*([\d.]+)\s*%/))) ae = (num(x[1]) + num(x[2])) / 200;
+    if (ae == null && (x = o.match(/\bae\s*=?\s*([\d.]+)\s*%/))) ae = num(x[1]) / 100;
+    if (ap == null && (x = o.match(/\bap\s*=?\s*([\d.,]+)\s*x\s*d/))) ap = num(x[1]);
+    if (ae == null && /slot/.test(o)) ae = 1;
+    const slotRule = m.slotting && m.ap_slot_xD != null ? { ap: +m.ap_slot_xD, factor: /20\s*%/.test(m.slotting) ? 0.8 : 1, text: m.slotting } : null;
+    return { ae: isFinite(ae) ? ae : null, ap: isFinite(ap) ? ap : null, slotRule };
+  }
+  // Chip thinning: at ae < D/2 the chip is thinner than fz; k(a) = 2 * sqrt(a * (1 - a)) (a = ae / D).
+  const thin = (a) => a >= 0.5 ? 1 : 2 * Math.sqrt(a * (1 - a));
+  const ENG_PRESETS = [
+    { label: "Slot", ae: 1, ap: 1 }, { label: "Side roughing", ae: 0.4, ap: 1 },
+    { label: "Side finishing", ae: 0.05, ap: 1.5 }, { label: "High-speed / trochoidal", ae: 0.1, ap: 2 }
+  ];
+  const AE_STEPS = [0.02, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 1];
+  const AP_STEPS = [0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5];
+  const nearestIdx = (arr, v) => arr.reduce((bi, x, i) => Math.abs(Math.log(x / v)) < Math.abs(Math.log(arr[bi] / v)) ? i : bi, 0);
+
+  /* For each group of rows that differ only by engagement (same brand, grade, table, material class and
+   * diameter), keep the row printed nearest the chosen engagement. Each kept row gets:
+   *   eng: the printed engagement, engNote: how it relates to the choice,
+   *   feeds: the feeds to show, calc: a note when a feed is worked out (chip thinning, max chip
+   *   thickness to fz, the catalog's slotting rule) rather than printed. */
+  function applyEngagement(rows, R, target) {
+    const groups = new Map(), loose = [];
+    for (const r of rows) {
+      const e = engOf(r.operation, r.modifiers);
+      const isHex = R.feedType(r) === "hex";
+      if (e.ae == null && e.ap == null && !isHex) { loose.push({ r, e }); continue; }
+      const k = [r.brand, r.grade, r.tool_family, R.matCode(r), r.dc_min_mm, r.dc_max_mm].join("|");
+      (groups.get(k) || groups.set(k, []).get(k)).push({ r, e });
+    }
+    const dist = (e) => (e.ae != null ? Math.abs(Math.log(e.ae / target.ae)) : 1.5) + 0.5 * (e.ap != null ? Math.abs(Math.log(e.ap / target.ap)) : 0.5);
+    const out = [];
+    for (const list of groups.values()) {
+      // Kennametal / WIDIA print side milling and a slotting rule: offer the slotting variant as a candidate
+      const cands = [];
+      for (const c of list) {
+        cands.push(c);
+        if (c.e.slotRule) cands.push({ r: c.r, e: { ae: 1, ap: c.e.slotRule.ap, slot: c.e.slotRule } });
+      }
+      cands.sort((a, b) => dist(a.e) - dist(b.e));
+      const best = cands[0], r = best.r, e = best.e;
+      const fs = R.feeds(r);
+      let feeds = fs, calc = "";
+      if (R.feedType(r) === "hex") {
+        feeds = fs.map((x) => x == null ? null : x / thin(target.ae));
+        calc = `fz worked out from the printed max chip thickness at ae ${Math.round(target.ae * 100)} % (90° entering angle)`;
+      } else if (e.slot) {
+        feeds = fs.map((x) => x == null ? null : x * e.slot.factor);
+        calc = `catalog rule for slotting: ${e.slot.text}`;
+      } else if (e.ae != null && Math.abs(e.ae - target.ae) > 0.005 && (e.ae < 0.5 || target.ae < 0.5)) {
+        const f = Math.min(thin(e.ae) / thin(target.ae), 4);
+        feeds = fs.map((x) => x == null ? null : x * f);
+        calc = `fz adjusted for chip thinning from the printed ae ${Math.round(e.ae * 100)} % to ${Math.round(target.ae * 100)} %${f >= 4 ? " (capped at 4×)" : ""}`;
+      }
+      const printed = [e.ae != null ? `ae ${+(e.ae * 100).toFixed(1)} %` : null, e.ap != null ? `ap ${e.ap} × D` : null].filter(Boolean).join(", ");
+      const exact = e.ae != null && Math.abs(e.ae - target.ae) < 0.005 && (e.ap == null || Math.abs(e.ap - target.ap) < 0.01);
+      out.push(Object.assign({}, r, { _feeds: feeds, _printedFeeds: fs, _calc: calc,
+        _engNote: R.feedType(r) === "hex" ? "any engagement (max chip thickness table)" : (exact ? `printed for ${printed}` : `nearest printed: ${printed || "—"}`),
+        _dist: dist(e) }));
+    }
+    for (const { r } of loose) out.push(Object.assign({}, r, { _feeds: R.feeds(r), _printedFeeds: R.feeds(r), _calc: "", _engNote: "no engagement given", _dist: 9 }));
+    return out;
+  }
+  function engagementPanel(target, onChange) {
+    const aeI = nearestIdx(AE_STEPS, target.ae), apI = nearestIdx(AP_STEPS, target.ap);
+    const aeOut = h("output", { class: "mono", for: "ae", text: `${Math.round(AE_STEPS[aeI] * 100)} % of D` });
+    const apOut = h("output", { class: "mono", for: "ap", text: `${AP_STEPS[apI]} × D` });
+    const ae = h("input", { id: "ae", type: "range", min: "0", max: String(AE_STEPS.length - 1), step: "1", value: String(aeI) });
+    const ap = h("input", { id: "ap", type: "range", min: "0", max: String(AP_STEPS.length - 1), step: "1", value: String(apI) });
+    ae.addEventListener("input", () => { aeOut.textContent = `${Math.round(AE_STEPS[+ae.value] * 100)} % of D`; });
+    ap.addEventListener("input", () => { apOut.textContent = `${AP_STEPS[+ap.value]} × D`; });
+    const commit = () => onChange({ ae: AE_STEPS[+ae.value], ap: AP_STEPS[+ap.value] });
+    ae.addEventListener("change", commit); ap.addEventListener("change", commit);
+    return h("section", { class: "card engage", "aria-labelledby": "eng-h" },
+      h("div", { class: "engage-head" }, h("h2", { id: "eng-h", text: "Engagement" }),
+        h("div", { class: "chips" }, ENG_PRESETS.map((p) => h("button", { type: "button", class: "chip",
+          "aria-pressed": String(Math.abs(p.ae - target.ae) < 0.005 && Math.abs(p.ap - target.ap) < 0.01), text: p.label, onclick: () => onChange({ ae: p.ae, ap: p.ap }) })))),
+      h("div", { class: "sliders" },
+        h("div", { class: "slider" }, h("label", { for: "ae", class: "label" }, "Width of cut ae ", aeOut), ae,
+          h("div", { class: "scale small muted" }, h("span", { text: "2 %" }), h("span", { text: "50 %" }), h("span", { text: "100 % (slot)" }))),
+        h("div", { class: "slider" }, h("label", { for: "ap", class: "label" }, "Depth of cut ap ", apOut), ap,
+          h("div", { class: "scale small muted" }, h("span", { text: "0.05 × D" }), h("span", { text: "1 × D" }), h("span", { text: "5 × D" })))),
+      h("p", { class: "small muted", style: "margin:0", text: "Each tool's row printed nearest this engagement is shown. Where the printed width of cut differs, the feed per tooth is adjusted for chip thinning (thinner cuts, higher fz) and marked as calculated; the speed stays as printed." }));
+  }
+  // row accessors for the two result shapes
+  const R_REC = { feedType: (r) => r.feed_type, matCode: (r) => r.brand_material_code, feeds: (r) => [r.fn_min, r.fn_mid, r.fn_max] };
+  const R_TOOL = { feedType: (r) => r.feed_type, matCode: (r) => r.material_code, feeds: (r) => [r.fn_min_mm_rev, r.fn_mid_mm_rev, r.fn_max_mm_rev] };
+  function engTarget(q) {
+    const ae = parseFloat(q.get("ae")), ap = parseFloat(q.get("ap"));
+    return { ae: isFinite(ae) && ae > 0 && ae <= 1 ? ae : 0.4, ap: isFinite(ap) && ap > 0 ? ap : 1 };
+  }
+  function feedCell(r, R) {
+    const ft = R.feedType(r) === "hex" ? "fz" : R.feedType(r);
+    const fs = (r._feeds || R.feeds(r)).filter((x) => x != null).map((x) => feed(x, ft));
+    if (!fs.length) return h("td", { class: "mono nowrap", text: "—" });
+    return h("td", { class: "nowrap" }, h("div", { class: "mono", text: `${ft} ${fs.join(" · ")} ${feedUnit(ft)}` }),
+      r._calc ? h("div", { class: "calc", title: r._calc, text: "calculated" }) : null,
+      r._calc && R.feedType(r) !== "hex" ? h("div", { class: "small muted mono", text: `printed ${r._printedFeeds.filter((x) => x != null).map((x) => feed(x, ft)).join(" · ")}` }) : null);
   }
 
   // ---------- routing ----------
@@ -288,8 +401,22 @@
     const setQ = (k, v) => { const n = new URLSearchParams(q); if (v === null || v === "") n.delete(k); else n.set(k, v); go(["m", wnr, "speeds"], n); };
     rerender = () => speedsView(wnr, q, alive);
     try {
-      const [m, ov, rows] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr }),
-        api("material_recommendations", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: brand || null, p_include_inferred: est, max_rows: 3000 })]);
+      const [m, ov] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr })]);
+      // the API returns at most 1000 rows per call: ask brand by brand when the operation has more
+      const appBrands = ov.filter((r) => r.application === app);
+      const total = appBrands.reduce((t, r) => t + r.rows_n, 0);
+      const MAX = 50000;                  // the function's own cap; its order is total, so pages don't overlap
+      const ask = async (b) => {          // pages of 1000 until a short page
+        let out = [];
+        for (let off = 0; off < MAX; off += 1000) {
+          const page = await api("material_recommendations", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: b, p_include_inferred: est, max_rows: MAX }, off);
+          out = out.concat(page);
+          if (page.length < 1000) break;
+        }
+        return out;
+      };
+      const rows = brand || total <= 1000 ? await ask(brand || null)
+        : (await Promise.all(appBrands.map((r) => ask(r.brand)))).flat();
       if (!alive()) return;
       if (!m) { view.replaceChildren(h("div", { class: "error", text: `No material ${wnr}.` })); return; }
       rememberMaterial(m);
@@ -300,7 +427,16 @@
         const v = parseFloat(diaInput.value.replace(",", "."));
         setQ("dia", isFinite(v) && v > 0 ? String(settings.inch ? +(v * 25.4).toFixed(3) : v) : null);
       });
-      const shown = rows.slice(0, 400);
+      const milling = app === "MILLING";
+      const target = engTarget(q);
+      let list = rows;
+      if (milling) {
+        list = applyEngagement(rows, R_REC, target);
+        list.sort((a, b) => (a.code_inferred - b.code_inferred) || (a.brand < b.brand ? -1 : a.brand > b.brand ? 1 : 0)
+          || ((b.grade_fit_pct || 0) - (a.grade_fit_pct || 0)) || ((b.vc_typical_m_min || 0) - (a.vc_typical_m_min || 0)));
+      }
+      const shown = list.slice(0, 400);
+      const setEng = (t) => { const n = new URLSearchParams(q); n.set("ae", String(t.ae)); n.set("ap", String(t.ap)); go(["m", wnr, "speeds"], n); };
       setView(
         h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/", text: "Search" }), h("span", { "aria-hidden": "true", text: "/" }),
           h("a", { href: "#/m/" + encodeURIComponent(wnr), text: matName(m).name }), h("span", { "aria-hidden": "true", text: "/" }),
@@ -308,7 +444,7 @@
         h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px" },
           h("div", {}, h("h1", { style: "font-size:clamp(26px,4vw,34px)", text: `${APPS[app]} in ${matName(m).name}` }),
             h("p", { class: "muted", style: "margin:6px 0 0", text: "Catalog starting values, best grade fit first within each brand." })),
-          h("span", { class: "mono muted", text: rows.length > shown.length ? `first ${shown.length} of ${nf(rows.length)} rows` : `${nf(rows.length)} rows` })),
+          h("span", { class: "mono muted", text: list.length > shown.length ? `first ${shown.length} of ${nf(list.length)} rows` : `${nf(list.length)} rows` })),
         h("section", { class: "card filters", "aria-label": "Filters" },
           h("div", { class: "field" }, h("label", { for: "app", class: "label", text: "Operation" }),
             (() => { const s = h("select", { id: "app" }, apps.map((a) => h("option", { value: a, text: APPS[a] }))); s.value = app; s.addEventListener("change", () => { const n = new URLSearchParams(q); n.set("app", s.value); n.delete("brand"); go(["m", wnr, "speeds"], n); }); return s; })()),
@@ -317,12 +453,14 @@
             h("div", { class: "chips", role: "group", "aria-labelledby": "bl" },
               ["", ...brands].map((b) => h("button", { type: "button", class: "chip", "aria-pressed": String(brand === b), text: b ? brandShort(b) : "All", onclick: () => setQ("brand", b || null) })))),
           h("label", { class: "check" }, (() => { const c = h("input", { type: "checkbox" }); c.checked = est; c.addEventListener("change", () => setQ("est", c.checked ? null : "0")); return c; })(), "Include estimates")),
-        rows.length ? h("div", { class: "card tablebox" }, speedsTable(shown))
+        milling ? engagementPanel(target, setEng) : null,
+        app === "GENERAL TURNING" ? turningDepthNote() : null,
+        rows.length ? h("div", { class: "card tablebox" }, speedsTable(shown, milling))
           : h("p", { class: "card empty", text: dia != null ? "No rows for this diameter. Clear the diameter to see every row." : "No rows for this filter." }),
         h("p", { class: "small muted", style: "margin:0;max-width:880px", text: "Where a catalog pairs each speed with a feed, the range reads speed at light · start · heavy feed. Where it gives only a speed window, the start is the middle of the window. Grade fit: the grade's speed relative to the brand's fastest grade for this material group (100% = fastest). Tables printed per tool diameter apply to the nearest printed size." }));
     } catch (err) { showError(view, err); }
   }
-  function speedsTable(rows) {
+  function speedsTable(rows, milling) {
     return h("table", { style: "min-width:1000px" },
       h("thead", {}, h("tr", {},
         h("th", { scope: "col", text: "Brand · grade" }), h("th", { scope: "col", text: "Grade fit" }),
@@ -333,19 +471,46 @@
         const paired = r.vc_mid_m_min != null && r.fn_mid != null && r.vc_min_m_min != null;
         const range = r.vc_min_m_min != null && r.vc_max_m_min != null
           ? (paired ? `${vc(r.vc_min_m_min)} · ${vc(r.vc_mid_m_min)} · ${vc(r.vc_max_m_min)}` : `${vc(r.vc_min_m_min)} – ${vc(r.vc_max_m_min)}`) : "—";
-        const fs = [r.fn_min, r.fn_mid, r.fn_max].filter((x) => x != null).map((x) => feed(x, r.feed_type));
         const dia = r.dc_min_mm != null ? ` · Ø ${len(r.dc_min_mm)}${r.dc_max_mm != null && r.dc_max_mm !== r.dc_min_mm ? "–" + len(r.dc_max_mm) : ""} ${lenUnit()}` : "";
         return h("tr", { class: r.code_inferred ? "estimate" : null },
           h("th", { scope: "row", style: "font-weight:400" }, h("div", { class: "small muted", text: brandShort(r.brand) }), h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade })),
           h("td", {}, r.grade_fit_pct != null ? h("div", { class: "fit" }, h("i", {}, h("b", { style: `width:${Math.round(r.grade_fit_pct)}%` })), h("span", { class: "mono small", text: Math.round(r.grade_fit_pct) + "%" })) : "—"),
           h("td", {}, h("div", { class: "mono small", text: r.brand_material_code }), r.code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null,
             h("div", { class: "small muted", text: (r.brand_material || "").slice(0, 60) })),
-          h("td", {}, h("div", { text: r.tool_family || APPS[r.application] }), h("div", { class: "small muted", text: (r.operation || "") + dia })),
+          h("td", {}, h("div", { text: r.tool_family || APPS[r.application] }), h("div", { class: "small muted", text: (r.operation || "") + dia }),
+            milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null),
           h("td", { class: "num big", text: r.vc_typical_m_min != null ? String(vc(r.vc_typical_m_min)) : "—" }),
           h("td", { class: "mono nowrap", text: range }),
-          h("td", { class: "mono nowrap", text: fs.length ? `${r.feed_type} ${fs.join(" · ")} ${feedUnit(r.feed_type)}` : "—" }),
+          feedCell(r, R_REC),
           h("td", { class: "small muted", text: `${r.source || ""}${r.page ? " p. " + r.page : ""}` }));
       })));
+  }
+
+
+  // ---------- turning: static depth-of-cut view ----------
+  // Turning catalogs pair speed with feed, not with depth of cut, so turning gets no slider: the insert's
+  // catalog window is shown as a static gauge (range, start mark) on the tool page.
+  function gauge(label, lo, start, hi, fmt, unit, printed) {
+    const top = hi * 1.2;
+    const pct = (x) => Math.max(0, Math.min(100, (x / top) * 100));
+    return h("div", { class: "gauge" },
+      h("div", { class: "gauge-head" }, h("span", { class: "label", text: label }),
+        h("span", {}, h("strong", { text: `${fmt(lo)} – ${fmt(hi)}` }), ` ${unit}`)),
+      h("div", { class: "gauge-track", role: "img", "aria-label": `${label}: ${fmt(lo)} to ${fmt(hi)} ${unit}, start ${fmt(start)}` },
+        h("div", { class: "gauge-fill", style: `left:${pct(lo)}%;width:${pct(hi) - pct(lo)}%` }),
+        h("div", { class: "gauge-start", style: `left:${pct(start)}%` })),
+      h("div", { class: "gauge-scale small muted mono" }, h("span", { text: "0" }), h("span", { text: `start ${fmt(start)}${printed ? "" : " (middle)"}` }), h("span", { text: fmt(top) })));
+  }
+  function windowGauge(w) {
+    return h("div", { style: "display:flex;flex-direction:column;gap:14px" },
+      gauge("Depth of cut ap", w.ap_min_mm, w.ap_start_mm, w.ap_max_mm, (x) => len(x, 3), lenUnit(), w.start_printed),
+      gauge("Feed fn", w.fn_min_mm_rev, w.fn_start_mm_rev, w.fn_max_mm_rev, (x) => feed(x, "fn"), feedUnit("fn"), w.start_printed),
+      h("span", { class: "small muted", text: `${w.basis} · ${w.source}${w.page ? " p. " + w.page : ""}${w.start_printed ? " · start values printed by the catalog" : ""}` }));
+  }
+  function turningDepthNote() {
+    return h("section", { class: "card pad", "aria-labelledby": "doc-h", style: "display:flex;flex-direction:column;gap:6px" },
+      h("h2", { id: "doc-h", style: "font-size:18px", text: "Depth of cut" }),
+      h("p", { style: "margin:0", class: "muted", text: "Turning catalogs pair each speed with a feed, not with a depth of cut, so the speeds below hold across the insert's depth range. That range depends on the insert's chipbreaker: open an insert (search its code) to see its catalog depth and feed window." }));
   }
 
   // ---------- tool lookup ----------
@@ -364,6 +529,11 @@
       const mname = m ? matName(m).name : wnr;
       const w = win[0];
       const est = sp.some((r) => r.code_inferred);
+      const milling = sp.some((r) => r.application === "MILLING");
+      const target = engTarget(q);
+      const rowsShown = milling ? applyEngagement(sp, R_TOOL, target).sort((a, b) =>
+        ((a.recommendation === "recommended" ? 0 : 1) - (b.recommendation === "recommended" ? 0 : 1)) || ((b.vc_start_m_min || 0) - (a.vc_start_m_min || 0))) : sp;
+      const setEng = (tg) => { const n = new URLSearchParams(q); n.set("ae", String(tg.ae)); n.set("ap", String(tg.ap)); go(["t", brand, code], n); };
       // material picker
       const matInput = h("input", { id: "mat", type: "search", autocomplete: "off", placeholder: "4140, 316L, Inconel 718 …", value: "" });
       const matList = h("div", { class: "card dropdown", hidden: true });
@@ -392,22 +562,19 @@
               h("div", {}, h("dt", { text: "Diameter" }), h("dd", { text: t.dc_min_mm != null ? `${len(t.dc_min_mm)} ${lenUnit()}` : "—" })))),
           h("div", { class: "window" },
             h("span", { class: "label", text: "Catalog working window" }),
-            w ? h("div", { style: "display:flex;flex-direction:column;gap:6px" },
-              h("span", {}, "feed ", h("strong", { text: `${feed(w.fn_min_mm_rev, "fn")} – ${feed(w.fn_max_mm_rev, "fn")}` }), ` ${feedUnit("fn")}`),
-              h("span", { class: "small muted", text: `start ${feed(w.fn_start_mm_rev, "fn")}${w.start_printed ? " (printed)" : " (middle of the range)"}` }),
-              h("span", {}, "depth ", h("strong", { text: `${len(w.ap_min_mm, 3)} – ${len(w.ap_max_mm, 3)}` }), ` ${lenUnit()}`),
-              h("span", { class: "small muted", text: `start ${len(w.ap_start_mm, 3)} · ${w.basis} · ${w.source}${w.page ? " p. " + w.page : ""}` }))
+            w ? windowGauge(w)
               : h("span", { class: "small muted", text: "The catalog prints no separate feed window for this tool; the feeds are in the table below." }))),
         h("section", { style: "display:flex;flex-direction:column;gap:10px;max-width:760px" },
           h("label", { for: "mat", class: "label", text: `Material: ${mname} (W.-Nr. ${wnr}) — change it` }), matInput, matList),
         h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px" },
-          h("h2", { text: `Speeds and feeds in ${mname}` }), h("span", { class: "mono muted", text: `${sp.length} rows` })),
+          h("h2", { text: `Speeds and feeds in ${mname}` }), h("span", { class: "mono muted", text: `${rowsShown.length} rows` })),
+        milling ? engagementPanel(target, setEng) : null,
         est ? h("p", { class: "note-est", text: `${brandShort(t.brand)}'s catalog doesn't list ${mname} by name; CNCpal placed it in one of the brand's groups from the other brands' groups. Treat these numbers as a starting point.` }) : null,
-        sp.length ? h("div", { class: "card tablebox" }, toolTable(sp))
+        sp.length ? h("div", { class: "card tablebox" }, toolTable(rowsShown, milling))
           : h("p", { class: "card empty", text: `No catalog speeds for this tool in ${mname}: the brand prints none for this tool family and material, or the tool isn't sold in a grade for it.` }));
     } catch (err) { showError(view, err); }
   }
-  function toolTable(rows) {
+  function toolTable(rows, milling) {
     return h("table", { style: "min-width:900px" },
       h("thead", {}, h("tr", {},
         h("th", { scope: "col", text: "Grade" }), h("th", { scope: "col", text: "Material class" }), h("th", { scope: "col", text: "Table · operation" }),
@@ -416,16 +583,16 @@
         const paired = r.vc_at_fn_mid_m_min != null && r.fn_mid_mm_rev != null && r.vc_at_fn_min_m_min != null;
         const range = r.vc_at_fn_min_m_min != null && r.vc_at_fn_max_m_min != null
           ? (paired ? `${vc(r.vc_at_fn_min_m_min)} · ${vc(r.vc_at_fn_mid_m_min)} · ${vc(r.vc_at_fn_max_m_min)}` : `${vc(r.vc_at_fn_min_m_min)} – ${vc(r.vc_at_fn_max_m_min)}`) : "—";
-        const fs = [r.fn_min_mm_rev, r.fn_mid_mm_rev, r.fn_max_mm_rev].filter((x) => x != null).map((x) => feed(x, r.feed_type));
         const band = r.printed_diameter_mm != null ? `printed for Ø ${len(r.printed_diameter_mm)} ${lenUnit()}`
           : (r.dc_min_mm != null ? `Ø ${len(r.dc_min_mm)}${r.dc_max_mm != null && r.dc_max_mm !== r.dc_min_mm ? "–" + len(r.dc_max_mm) : ""} ${lenUnit()}` : "");
         return h("tr", { class: r.code_inferred ? "estimate" : null },
           h("th", { scope: "row" }, h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade }), r.recommendation === "recommended" ? h("div", { class: "first", text: "first choice" }) : null),
           h("td", {}, h("div", { class: "mono small", text: r.material_code }), h("div", { class: "small muted", text: [(r.material || "").slice(0, 50), r.hardness].filter(Boolean).join(" · ") })),
-          h("td", {}, h("div", { text: r.tool_family }), h("div", { class: "small muted", text: [r.operation, band].filter(Boolean).join(" · ") })),
+          h("td", {}, h("div", { text: r.tool_family }), h("div", { class: "small muted", text: [r.operation, band].filter(Boolean).join(" · ") }),
+            milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null),
           h("td", { class: "num big", text: r.vc_start_m_min != null ? String(vc(r.vc_start_m_min)) : "—" }),
           h("td", { class: "mono nowrap", text: range }),
-          h("td", { class: "mono nowrap", text: fs.length ? `${r.feed_type} ${fs.join(" · ")} ${feedUnit(r.feed_type)}` : "—" }));
+          feedCell(r, R_TOOL));
       })));
   }
 
