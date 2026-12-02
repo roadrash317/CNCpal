@@ -47,6 +47,10 @@ python machinability.py          # layer 2: machinability % and grade fit %
 - **Grade fit %** (`grade_fit`): for each brand, material group and application, each grade's recommended speed relative to the fastest grade (best = 100). It ranks grades by speed only, not by toughness or cost.
 - Both appear in `material_cutting_data` as `machinability_pct` and `grade_fit_pct`.
 
+## Web app
+
+`app/` is a small web app on the query functions: search (materials and tool codes), material overview, speeds & feeds, and tool lookup for any tool and material. See `app/README.md`; it publishes to GitHub Pages with `.github/workflows/pages.yml`.
+
 ## Setup
 ```bash
 cp .env.example .env   # fill in SUPABASE_KEY (and OPENAI_API_KEY for ingest.py)

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CNCpal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <a href="#/" class="brand" aria-label="CNCpal home">
+      <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="3"></circle><path d="M12 3v3M12 18v3M3 12h3M18 12h3"></path></svg>
+      CNCpal
+    </a>
+    <div class="controls">
+      <label class="ctl">Names
+        <select id="std">
+          <option value="aisi">AISI / SAE (US)</option>
+          <option value="en">EN / DIN (Europe)</option>
+          <option value="wnr">W.-Nr. (Germany)</option>
+          <option value="uns">UNS</option>
+          <option value="jis">JIS (Japan)</option>
+        </select>
+      </label>
+      <button type="button" id="units" class="units" role="switch" aria-checked="false" aria-label="Imperial units">
+        <span class="u-metric">Metric<small>m/min · mm</small></span>
+        <span class="track"><span class="knob"></span></span>
+        <span class="u-inch">Imperial<small>SFM · in</small></span>
+      </button>
+    </div>
+  </div>
+</header>
+<main id="view" class="wrap" tabindex="-1"></main>
+<footer class="wrap foot">Catalog starting values from Sandvik Coromant, Seco Tools, Kennametal, ISCAR, WIDIA and Hertel. Always check against the tool maker's current data and your machine.</footer>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
