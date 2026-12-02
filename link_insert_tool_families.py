@@ -34,8 +34,10 @@ def link(db, brand: str, rows):
         unlinked = seco_inserts.link_cutters(mill, cutting)
         print(f"  Seco milling cutter families with no linked insert: {len(unlinked)}")
     elif brand == "Kennametal":
+        # turning insert pages; the Vol. 2 tools (load_kennametal_tools.py) keep their own links
         for r in rows:
-            r["tool_families"] = load_kennametal_inserts.tool_families(r)
+            if r["application"] in ("GENERAL TURNING", "PARTING AND GROOVING", "THREAD TURNING"):
+                r["tool_families"] = load_kennametal_inserts.tool_families(r)
     elif brand == "ISCAR":
         # the turning inserts built from insert_feed_ranges; load_iscar_tools.py links the rest itself
         for r in rows:
