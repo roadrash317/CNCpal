@@ -33,6 +33,7 @@ python load_materials.py --sandvik sandvik_turning.pdf --kennametal kennametal_v
 Then compute the derived layers. Re-run both after loading new cutting data or materials:
 ```bash
 python infer_material_codes.py   # layer 1: a brand's group for materials its own list leaves out (flagged inferred)
+python widia_material_codes.py    # WIDIA's groups linked via Kennametal's, its estimates included
 python map_old_smg.py            # Seco's older numeric groups (Niagara's SMG1-22) linked via today's SMG codes (crosswalk)
 python map_hertel_materials.py   # Hertel's material classes linked via ISCAR's VDI 3323 groups / named alloys (crosswalk)
 python machinability.py          # layer 2: machinability % and grade fit %
