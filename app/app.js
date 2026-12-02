@@ -405,10 +405,11 @@
       // the API returns at most 1000 rows per call: ask brand by brand when the operation has more
       const appBrands = ov.filter((r) => r.application === app);
       const total = appBrands.reduce((t, r) => t + r.rows_n, 0);
-      const ask = async (b) => {          // pages of 1000, up to 5000 rows per brand (the function's own cap)
+      const MAX = 50000;                  // the function's own cap; its order is total, so pages don't overlap
+      const ask = async (b) => {          // pages of 1000 until a short page
         let out = [];
-        for (let off = 0; off < 5000; off += 1000) {
-          const page = await api("material_recommendations", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: b, p_include_inferred: est, max_rows: 5000 }, off);
+        for (let off = 0; off < MAX; off += 1000) {
+          const page = await api("material_recommendations", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: b, p_include_inferred: est, max_rows: MAX }, off);
           out = out.concat(page);
           if (page.length < 1000) break;
         }
