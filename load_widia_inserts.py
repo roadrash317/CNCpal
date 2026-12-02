@@ -33,7 +33,10 @@ def link_tool_families(rows, cutting) -> None:
             r["tool_families"] = sorted(t for t in families["MILLING"] if _tokens(t) <= words)
         elif r["application"] == "GENERAL TURNING":
             r["tool_families"] = sorted(families["GENERAL TURNING"])
-        else:      # grooving, threading: no WIDIA cutting data yet
+        elif r["application"] == "PARTING AND GROOVING" and "WGC" in r["product_family"]:
+            # the catalog's one grooving speed table is for the WGC cut-off inserts
+            r["tool_families"] = sorted(families["PARTING AND GROOVING"])
+        else:      # other grooving, threading: the catalog prints no speeds for them
             r["tool_families"] = []
 
 

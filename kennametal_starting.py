@@ -130,6 +130,10 @@ def parse_starting_speeds_table_page(page: pymupdf.Page, source: str) -> Tuple[L
     where = f"page {page.number + 1}"
     lines = _body_lines(page)
     chapter = _chapter(page)
+    if chapter not in CHAPTER_APPLICATION:
+        # WIDIA prints the chapter in the running head ("Grooving and Cut-Off • WGC™"), not in a tab
+        head = " ".join(w[4] for y, ws in _lines(page) if y < 40 for w in ws)
+        chapter = next((c for c in CHAPTER_APPLICATION if c in head), chapter)
     application = CHAPTER_APPLICATION.get(chapter)
     if not application:
         return [], [f"{where}: starting speed table in chapter {chapter!r}, not grooving or threading; skipped"]
