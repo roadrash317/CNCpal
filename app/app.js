@@ -15,6 +15,7 @@
     const s = JSON.parse(localStorage.getItem("cncpal.settings") || "{}");
     if (s.std) settings.std = s.std;
     if (typeof s.inch === "boolean") settings.inch = s.inch;
+    if (s.theme === "light") settings.theme = "light";
   } catch (e) { /* storage blocked: defaults */ }
   function saveSettings() {
     try { localStorage.setItem("cncpal.settings", JSON.stringify(settings)); } catch (e) { /* ignore */ }
@@ -231,6 +232,15 @@
   // ---------- header controls ----------
   const stdSel = document.getElementById("std");
   const unitsBtn = document.getElementById("units");
+  const themeBtn = document.getElementById("theme");
+  const paintTheme = () => {               // dark shop-floor colors by default; light on request
+    const light = settings.theme === "light";
+    if (light) document.documentElement.dataset.theme = "light"; else delete document.documentElement.dataset.theme;
+    themeBtn.querySelector("span").textContent = light ? "Dark" : "Light";
+    themeBtn.setAttribute("aria-label", light ? "Switch to dark colors" : "Switch to light colors");
+  };
+  paintTheme();
+  themeBtn.addEventListener("click", () => { settings.theme = settings.theme === "light" ? "dark" : "light"; saveSettings(); paintTheme(); });
   stdSel.value = settings.std;
   unitsBtn.setAttribute("aria-checked", String(settings.inch));
   stdSel.addEventListener("change", () => { settings.std = stdSel.value; saveSettings(); rerender(); });
@@ -269,7 +279,7 @@
         h("p", { class: "small muted", style: "margin:0", text: "Best matches first, materials and tools together: exact name or code, whole word, starts with, contains, all words, then close spellings. Machinability: cutting speed relative to C45 / 1045 = 100 %, median across brands." })));
     // magnifier icon (built as SVG)
     const svg = view.querySelector(".search svg");
-    svg.outerHTML = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4E545B" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>';
+    svg.outerHTML = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>';
     let timer = null, seq = 0;
     async function run() {
       query = input.value;
