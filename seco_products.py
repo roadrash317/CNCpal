@@ -25,7 +25,9 @@ def parse_product_page(page: pymupdf.Page) -> List[Dict]:
     out: List[Dict] = []
     heads = [k for k, (y, ws) in enumerate(L) if ws[0][4] == "Designation"
              or (ws[0][4] == "Insert" and len(ws) > 1 and ws[1][4] == "Part")]     # threading inserts
-    title = " ".join(w[4] for y, ws in L if 75 < y < 110 for w in ws if w[0] < 330)
+    # the product title at the top left; on a continuation page the table header starts there instead
+    title = " ".join(w[4] for y, ws in L if 75 < y < 110 and ws[0][4] not in ("Designation", "Insert")
+                     and not any(w[4] in ("mm", "Inch", "inch") for w in ws) for w in ws if w[0] < 330)
     section = " ".join(w[4] for y, ws in L if y < 45 for w in ws)
     for h, k in enumerate(heads):
         hy, hws = L[k]
