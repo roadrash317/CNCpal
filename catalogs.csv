@@ -1,0 +1,81 @@
+brand,file,drive_id,size_bytes,added,loader,notes
+Hertel,hertel-drills.pdf,1-IvFZL3b-wQ5DI2hXx50SDfz42Qp8eSO,336503,2026-12-02,python load_hertel.py FILE,then python map_hertel_materials.py
+ISCAR,ALUMINUM_MACHINING.pdf,1V6ROdKbXQ63KUlqcIXRjB4H3PlQq2xkp,66571601,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,BARREL_CATALOG.pdf,1DRN_HipPFYHWRlbYSI3tiqpzYTlYKQH3,10138883,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,BT30_CATALOG.pdf,1fwUQoI-XiknPmncZpnYgA6AnPN0HkyLo,8929736,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,CAMFIX_Catalog.pdf,141TBhk_k2bmCWdopzd_N0YKg6KMLIykp,55109884,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,CBN_PCD_CERAMIC_catalog_71.pdf,1C3BEQ99fn7jkE7x8QAFAlrmb4NTynhtu,172113727,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,CERAMIC_Endmills.pdf,1qSyROZn1GORz15ANAkDA-ic68Fq3mHed,31941131,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,DEEP_DRILLING_CATALOG_mm.pdf,10Lzq5F6n5ozReqCeOsI5bfj2YEHq7-3b,23042858,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,FACE_GROOVING_LINES_CATALOG_22.pdf,12RdbrhPHKZxYzNrlRtahmL7nDrZEHEsR,67600062,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,FAST_FEED_MILL_2026.pdf,1y6qMFx4JW5bxYsUaOCIwkF7y2XaivGZ7,28330382,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,Flash_Drilling_catalog_inch-metric_2024.pdf,1l9wXT2KZWG-Dzo6vMuWIKCJ0wGeOqtU6,2004050,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,Flash_Solid_catalog.pdf,1v0AIEkBOLtEJWasUBfG6DsyUv3iDWuGS,11877653,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,Flash_ToolHolders.pdf,1bfZLtkjgqxqJXv_EalzrDKR6AMtDHOFd,3634883,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,HOLE_MAKING_CATALOG.pdf,1DdEHCC-5hPFF3tAsTc5xcXV6iyLZ3sVx,139153689,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,MAX-OUT_Catalog.pdf,1uuk5-5fG_vwo0JrlImsH23ZeZYF1wW0L,62969301,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,MILLING_CATALOG.pdf,1ysDnhuHa_k8gq9O1744hlZxPTu--erLx,419676361,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,Miniature_Parts_Catalog_part_1.pdf,1-nCxTMRPpExCcwquGtA_sIX9JZDGqwEY,299867249,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,Miniature_Parts_Catalog_part_2.pdf,1FfQPWpVjHZ_9_T_OgGiorkChEWU6C2Hk,144798496,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,MULTI_MASTER_INDEXABLE_SOLID.pdf,1_qPTzQZN4fWSPVzxuAmz7m44TYLi5MMf,42783986,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,NEW_PRODUCTS_CATALOG.pdf,1ohCfqEq2M7s6HttII5ttzkT3yFtXkUBA,66005146,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,PICCO_CATALOG.pdf,195K8aYZXRS-3rgMsfWUQuxzUOGXhkZtm,12744665,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,specially_tailored_drills_Catalog.pdf,1Xbw4ER0tUV22YM3VcLkQat3sloqo7K-N,10181251,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,TAPPING_CATALOG.pdf,1u7zV6Tc8BS-TXza0chOBBdf9g-1nDKlU,24732328,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,THREADING-CATALOG.pdf,1aMfMj_bqPKe4yh0JBmxi-oGBkUbHUPN5,111157364,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,TURNING_CATALOG_part_1.pdf,1IorZRMx-7Fihs_0ydnUEsgjLMv-exQfC,326157721,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+ISCAR,TURNING_CATALOG_part_2.pdf,1BcuAiuQz-14ByfVqrfja0wqXXP3DIV21,85197549,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
+Kennametal,Fall 2024 Innovations Catalog Metric.pdf,1AoabCKI-Ih-Woav2OSP4ZapLzU5sGaea,42273603,2026-11-30,"python load_kennametal.py FILE ""<catalog name>""",
+Kennametal,Fall 2026 Innovations Catalog Metric.pdf,1PKq_Vv57vDKiVr4xhvjPN9ai9LFkXE5R,62761088,2026-11-30,"python load_kennametal.py FILE ""<catalog name>""",
+Kennametal,Master Catalog 2018 Vol. 1 Turning Tools English Metric.pdf,1WxutpnL_AFHhCRVce3I543bbqjnRaDJB,83371021,2026-11-30,"python load_kennametal.py FILE ""<catalog name>""",
+Kennametal,Master Catalog 2018 Vol. 2 Rotating Tools English Metric (1).pdf,1W5kI3ZIdaGsTikJzmeuvb2FUvruyXWVN,129527476,2026-11-30,"python load_kennametal.py FILE ""<catalog name>""",
+Sandvik Coromant,92087 CoroTurn TR handling instruction.pdf,1ZM2x1pQM18ZZBVHF8rJTtfCBnrLSCq6d,227014,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,92091_Silent tools_damped_HSK_adaptors.pdf,1zM3DCFLdB8bIp3TbHIRnu0c_8lulgTh4,806753,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-155.pdf,1PjmLFADoILAXdAtRGBacrwbaTP8jb_Wo,983892,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-173.pdf,13HsXGtV29Xh09ZWadKENQAjRPtkm9wJJ,3540629,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-330 M670 deburring tools folder-pdf_(en-us).pdf,1eVOd6hm2qQF37wxtGSNGhSguKcwYKOsu,2225409,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-331 CoroCut QDY folder-pdf_(en-us).pdf,176lNLr9pFxHfXaosfM1lQ7k0Zp43wicn,1876870,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-332 GC1205_GC1210 flyer-pdf_(en-us).pdf,1t-7GzHWWPg7fIqgR6lBK9Kc--ZR-qmTt,627280,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-333 CoroMill_Plura_ Ball_Nose flyer-pdf_(en-us).pdf,1W3pg4dWKql64L73YaxpeCSPc9bJ92u7X,1032276,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-334 CoroMill MS60 folder-pdf_(en-us).pdf,1ZxAKoYrynHR-H80KpxWa7POTOerZoyfv,1862211,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-335 Silent Tools 2 folder-pdf_(en-us).pdf,1ivXo9VQ_yted-DdPZpduf-pi5mLr9Nfi,2065000,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-336 Introduction highlights folder-pdf_(en-us).pdf,1g6hH6HvCxVopYeJlyxeH7PIais8b0vLO,1907256,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-337 CoroMill_Plura_ Ball_Nose_assortment folder-pdf_(en-us).pdf,1p9re869IrlTs7aQnnztxrIKZFJy90Mf9,944572,2026-12-02,"python load_sandvik.py FILE ""Sandvik CoroMill Plura ball nose folder C-1040-337 (2024)"" --skip-inserts",
+Sandvik Coromant,C-1040-339 Reconditioning folder-pdf_(en-gb).pdf,1KdRyNH-fznK7I99NeE1hdQrsKq04NHgx,1198026,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-342 CoroDrill 860 MM assortment brochure-pdf_(en-us).pdf,1OX14Ev7FFWrcET3HOvNSOnGQa6ojRLEG,496899,2026-12-02,"python load_sandvik.py FILE ""Sandvik CoroDrill 860-MM brochure C-1040-342 (2024)"" --skip-inserts",
+Sandvik Coromant,C-1040-348 CoroMill MS20 folder-pdf_(en-us).pdf,1xBxYWnXIy7Qv9ITLWZlbosielq6vHT8k,3808624,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-349 CoroCut 2 flyer-pdf_(en-us).pdf,1kBHqDXmfYIln58ofIL3I67Z9rh6QyokV,1010048,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-350 CoroMill_Plura_lollipop_assortment folder-pdf_(en-us).pdf,1l8WN3JxhJ0yQmEIk5oyFl6rwi86fXqNH,1048595,2026-12-02,"python load_sandvik.py FILE ""Sandvik CoroMill Plura lollipop folder C-1040-350 (2024)"" --skip-inserts",
+Sandvik Coromant,C-1040-351 GC1230 folder-pdf_(en-us).pdf,1S_ZPDyAuAIPKyuDbRe9LSCREY9GLsdho,1898974,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-352 CoroMill_Plura_lollipop flyer-pdf_(en-us).pdf,1FvPoiypRtsCihtYEAKucKEOnbh4mr612,791237,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-354 QSM folder-pdf_(en-us).pdf,1TlAleU-of_BRLx338qnqMrShdZFJHsNS,2208929,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-355 Silent Tools Turning Adaptors folder-pdf_(en-us).pdf,1N0RPXzEDun7N4eJkowu08ks0KqPac2kS,3564184,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-356-latest-cutting-tools-24-2-en-gb.pdf,1XYMd9zRpOyE8EdroPj1zMzxwfKPmS-mr,54101068,2026-12-02,"python load_sandvik.py FILE ""Sandvik Latest cutting tools 24.2 C-1040-356 (2024)""",
+Sandvik Coromant,C-1040-359 - CoroMill MS40 folder-pdf_(en-us).pdf,1GSx2zPDR2bM9wq378wx1WieGc0rGUVsX,2124720,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-360 - CoroCut 2 flyer-pdf_(en-us).pdf,1vE8sJojZ-6NCyOSTH7kSIODFs79p22-F,831500,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-364 CoroMill_Plura_barrel flyer-pdf_(en-us).pdf,11Ai_cutDovBbv8l4X_3Rtd3-3tS1xxCi,446673,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-366 CoroDrill DE10 brochure-pdf_(en-us).pdf,1R_uGlCMMfDkXPu-FsbGkxbMQRwBFLg66,2003923,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-368 CoroMill_Plura_barrel_assortment folder-pdf_(en-us).pdf,1hk6m1eDeNeGEQN1SG8u5iv7lFVSfTf53,1016529,2026-12-02,"python load_sandvik.py FILE ""Sandvik CoroMill Plura barrel folder C-1040-368 (2025)"" --skip-inserts",
+Sandvik Coromant,C-1040-380_SilentTools_Application_Guide.pdf,1InE69VdPDmgEYz4Zk0cg7HVPvKIffccm,21233327,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,C-1040-381 Latest cutting tools 25.2 (en-gb).pdf,19NJpJbyyJ11pRKLZHHe24fIfaYZcb_59,27390366,2026-12-02,"python load_sandvik.py FILE ""Sandvik Latest cutting tools 25.2 C-1040-381 (2025)""",
+Sandvik Coromant,C-1040-383_CoroDrill_DE10_extended_assortment folder_screen_(en-gb).pdf,1LTXSvD1oDZYnA8tY7LxmATdh5AcOXlMD,501708,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,c-2900-25.pdf,1ykAAlpKXP5wnCu27AZN-dU_-S7g6mvld,57965130,2026-12-02,"python load_sandvik.py FILE ""Sandvik Solid round tools C-2900-25 (2020)"" --skip-inserts",
+Sandvik Coromant,c-2900-27.pdf,1s5GZvdhfWLZKSjEJBW7BE_fq02rjeWhY,142279296,2026-12-02,"python load_sandvik.py FILE ""Sandvik Turning tools C-2900-27 (2023)""",
+Sandvik Coromant,c-2900-29.pdf,1SwnPdFShrqao5t-bSE8asudGjvkd7Ple,106434420,2026-12-02,"python load_sandvik.py FILE ""Sandvik Rotating tools C-2900-29 (2023)""",
+Sandvik Coromant,CoroMill_Dura_Catalogue_2024-screen_no_price (en-gb).pdf,1QYsKbluX1rgAvvW8tUnFvp5bcOqebplE,4989136,2026-12-02,"python load_sandvik.py FILE ""Sandvik CoroMill Dura catalogue 2024"" --skip-inserts",
+Sandvik Coromant,CoroTap_2024_ENG.pdf,1jUsWIYzyYdWr0OKgdv0P9LNn7fWthvD6,5674813,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,Heat resistant super alloys application guide 2025.pdf,1nG2GhFZ0XzEdcrcyNVH3KNhwdXist2Xf,45912066,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,Indexable milling tools catalogue 26.2 C-1040-382 (en-gb).pdf,1QVEpbwIR7mvLIZD3j7D2F8A1mKZP9sTh,26373320,2026-12-02,"python load_sandvik.py FILE ""Sandvik Indexable milling tools 26.2 C-1040-382 (2026)""",
+Sandvik Coromant,Latest-cutting-tools 26.1 C-1040-399 (en_gb).pdf,1gPMmH3x26fmA6_Xdgtrk1ORAcYg57PSC,27770892,2026-12-02,"python load_sandvik.py FILE ""Sandvik Latest cutting tools 26.1 C-1040-399 (2026)""",
+Sandvik Coromant,Latest-cutting-tools 26.2 C-1040-407 (en_gb).pdf,1adWf9sSsqCK5DoiRHOzVfqINLujHsZ7X,27541729,2026-12-02,"python load_sandvik.py FILE ""Sandvik Latest cutting tools 26.2 C-1040-407 (2026)""",
+Sandvik Coromant,Parting and grooving tools catalogue 26.1_C-1040_371 (en-gb).pdf,1z5hjCFVjOpDPulfcC158pm1eZ06PKxIW,19976007,2026-12-02,"python load_sandvik.py FILE ""Sandvik Parting and grooving tools 26.1 C-1040-371 (2026)""",
+Sandvik Coromant,sandvik_turning_catalog.pdf,1Np2ae2xkzO_8pxFRlaS6hS0-j7FIkNQ-,1486325,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,silent-tools-turning-sl-cyl-92086.pdf,1KYlAdQT4TjZEie6tVkdtjcV2V1Lm5n2M,20792482,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,Solid round tools catalogue 26.1_C-1040-400 (en-gb).pdf,1dHJWVOxSQyeCSvRf66Y1apGpX7on838j,48870751,2026-12-02,"python load_sandvik.py FILE ""Sandvik Solid round tools 26.1 C-1040-400 (2026)""",
+Seco Tools,GB-Holemaking-2026SN2.pdf,1ZNUNSN9xlUgdlVP0C2CAfDMNkIY9F1NS,92442475,2026-12-02,python load_seco.py --holemaking FILE,stored in the database under the source name of the earlier load (seco_*_2026*.pdf) for Turning / Milling / Holemaking
+Seco Tools,GB-Milling-20262pdf.pdf,1EkwJ1k4gcOdUs5T6NKgPaMF4TW5a2Kv8,195525020,2026-12-02,python load_seco.py --milling FILE,stored in the database under the source name of the earlier load (seco_*_2026*.pdf) for Turning / Milling / Holemaking
+Seco Tools,GB-SolidEndMills-20262pdf.pdf,1uPuRxwF7R1UdUVJQ1Tf1k0mtIf9jGD5r,111399219,2026-12-02,python load_seco.py --endmills FILE,stored in the database under the source name of the earlier load (seco_*_2026*.pdf) for Turning / Milling / Holemaking
+Seco Tools,GB-Threading-2026SN2.pdf,15DrzyBxss9BFNEivFdNj3c4BeEQ40Gvw,72273282,2026-12-02,python load_seco.py --threading FILE,stored in the database under the source name of the earlier load (seco_*_2026*.pdf) for Turning / Milling / Holemaking
+Seco Tools,GB-Turning-20262pdf.pdf,1gXboMWAPWy7Jw-Axhf9Js19d6RdnsQly,169571167,2026-12-02,python load_seco.py --turning FILE,stored in the database under the source name of the earlier load (seco_*_2026*.pdf) for Turning / Milling / Holemaking
+Seco Tools,Navigator_-_Niagara_Cutter_Solid_Milling_Catalog_-_2023.pdf,1ykvcAqGlNhWIJ2lTHXD8OChAL3Cwi4lI,27826897,2026-12-02,python load_seco.py --niagara FILE,stored in the database under the source name of the earlier load (seco_*_2026*.pdf) for Turning / Milling / Holemaking
+WIDIA,Cutting Tools Master 2022 English Metric.pdf,1aTCUdUFRgCS8Sz38ATmh8sji4nB57Kr1,280716209,2026-11-29,"python load_widia.py FILE ""WIDIA Master Catalog 2022 (metric)""",
