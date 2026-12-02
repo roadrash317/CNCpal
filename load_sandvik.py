@@ -3,7 +3,13 @@
 Reads insert availability, turning/milling cutting-speed tables (sandvik_catalog.py) and drilling
 tables for CoroDrill 870, 880 and DS20 (sandvik_drilling.py).
 
-Usage: python load_sandvik.py path/to/catalog.pdf "Catalog name and edition" [--dry-run]
+Also reads solid round tool cutting data (CoroMill Plura / 316, CoroDrill 86x / 400 / 430, CoroTap,
+CoroReamer; sandvik_solid.py) from the Solid round tools catalog.
+
+Usage: python load_sandvik.py path/to/catalog.pdf "Catalog name and edition" [--dry-run] [--skip-inserts]
+
+--skip-inserts loads cutting data only; use it for an older catalog whose insert/grade lists a newer
+catalog already loaded (otherwise the older recommendations overwrite the newer ones).
 
 No LLM and no API cost: tables are read directly from the PDF text (see sandvik_catalog.py).
 Download catalogs from https://www.sandvik.coromant.com/en-us/downloads (Ordering information).
@@ -14,12 +20,13 @@ import sys
 from cncpal_common import CUTTING_DATA_KEY, INSERTS_KEY, check_cutting_row, get_supabase, upsert_rows
 from sandvik_catalog import parse_catalog
 from sandvik_drilling import apply_drill_diameters, parse_drilling
+from sandvik_solid import parse_solid
 
 
 def main() -> None:
-    args = [a for a in sys.argv[1:] if a != "--dry-run"]
+    args = [a for a in sys.argv[1:] if a not in ("--dry-run", "--skip-inserts")]
     if len(args) != 2:
-        raise SystemExit('Usage: python load_sandvik.py path/to/catalog.pdf "Catalog name" [--dry-run]')
+        raise SystemExit('Usage: python load_sandvik.py path/to/catalog.pdf "Catalog name" [--dry-run] [--skip-inserts]')
     path, source = args
     print(f"Reading {path} ...")
     inserts, cutting, warnings = parse_catalog(path, source)
@@ -29,6 +36,9 @@ def main() -> None:
     drilling, drill_warnings = parse_drilling(path, source)
     cutting += drilling
     warnings += drill_warnings
+    solid, solid_warnings = parse_solid(path, source)
+    cutting += solid
+    warnings += solid_warnings
     for w in warnings:
         print(f"⚠️ {w}")
     bad = [r for r in cutting if check_cutting_row(r)]
@@ -39,14 +49,17 @@ def main() -> None:
     print("Cutting data by application:", dict(collections.Counter(r["application"] for r in cutting)))
     tools = collections.Counter(r.get("tool_family") for r in cutting if r.get("tool_family"))
     if tools:
-        print("Drilling rows by tool family:", dict(tools))
+        print("Rows by tool family:", dict(tools))
     missing = sorted({r["grade"] for r in inserts} - {r["grade"] for r in cutting})
     if missing:
         print(f"Grades sold on inserts but with no cutting data in this catalog: {', '.join(missing)}")
     if "--dry-run" in sys.argv:
         return
     db = get_supabase()
-    upsert_rows(db, "inserts", inserts, INSERTS_KEY)
+    if "--skip-inserts" in sys.argv:
+        print(f"Skipping {len(inserts)} insert/grade rows (--skip-inserts)")
+    else:
+        upsert_rows(db, "inserts", inserts, INSERTS_KEY)
     upsert_rows(db, "cutting_data", cutting, CUTTING_DATA_KEY)
 
 
