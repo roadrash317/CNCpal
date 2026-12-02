@@ -135,6 +135,27 @@ def link_cutters(rows: List[Dict], cutting: Iterable[Dict]) -> List[str]:
         else:
             unlinked.add(c["tool_family"])
     linked = {t for ts in cutters.values() for t in ts}
+    # cutters whose cutting data names no insert: an insert family whose code is part of the cutter's
+    # name (inserts "218.20" -> cutters R218.20-150, R218.20-250)
+    # cutters whose cutting data names no insert, matched by name:
+    #   insert family code in the cutter name: inserts "218.20" -> cutters R218.20-150, R218.20-250;
+    #   cutter code at the start of the family: R335.14 -> "335.14 Insert: Corner rounding";
+    #   cutter "SNHQ" -> families SNHQ11, SNHQ1203/1204 ...;
+    #   round-insert cutters "335.25 Round 16" -> round families with size 16 (RP..16, RD..05/06/07 ...)
+    families = {r["product_family"] for r in rows}
+    for cutter in unlinked - linked:
+        code = re.sub(r"^R", "", cutter)
+        rnd = re.search(r"Round (\d+)$", cutter)
+        for f in families:
+            m = re.match(r"\d{3}\.\d{2}", f)
+            sizes = re.findall(r"\d+", f.split("..", 1)[1]) if f.startswith("R") and ".." in f else []
+            if (m and (re.search(rf"(?:^|[R/]){re.escape(m.group(0))}(?:\D|$)", cutter) or code.startswith(m.group(0))
+                       and len(code) == 6)
+                    or (re.fullmatch(r"[A-Z]{4}", cutter) and f.startswith(cutter))
+                    or (re.fullmatch(r"R\d{3}\.\d{2}", cutter) and f.startswith(cutter + "-"))
+                    or (rnd and any(int(x) == int(rnd.group(1)) for x in sizes))):
+                cutters.setdefault(f, set()).add(cutter)
+    linked = {t for ts in cutters.values() for t in ts}
     for r in rows:
         r["tool_families"] = sorted(cutters.get(r["product_family"], ()))
     return sorted(unlinked - linked)

@@ -19,7 +19,21 @@ from widia_inserts import BRAND, parse_widia_inserts
 
 
 def _tokens(s: str) -> set:
-    return {t for t in re.split(r"[\s•]+", s) if t}
+    return {t.strip(".…").replace("™", "") for t in re.split(r"[\s•]+", s) if t.strip(".…")}
+
+
+def _covers(series: str, title: str) -> bool:
+    """Every word of the cutter series is in the insert page title, exactly or as the start of a word
+    (M100 • RD12 -> M100 • RDMT-TX • RD1204..; M680 -> M680-16), or a two-digit size in an insert code
+    (M370 • 08 -> M370 • WOEJ-MM • WO0804..)."""
+    words = _tokens(title)
+    for t in _tokens(series):
+        series_name = re.fullmatch(r"(?:M|VSM|VXF)[\d\-]+\+?(?:HD)?", t)      # M16 must not match M1600
+        if not any(w == t or (w.startswith(t + "-") if series_name else w.startswith(t))
+                   or (re.fullmatch(r"\d\d", t) and re.match(rf"^[A-Z.]+{t}", w))
+                   for w in words):
+            return False
+    return True
 
 
 def link_tool_families(rows, cutting) -> None:
@@ -29,11 +43,13 @@ def link_tool_families(rows, cutting) -> None:
             families[c["application"]].add(c["tool_family"])
     for r in rows:
         if r["application"] == "MILLING":
-            words = _tokens(r["product_family"])
-            r["tool_families"] = sorted(t for t in families["MILLING"] if _tokens(t) <= words)
+            r["tool_families"] = sorted(t for t in families["MILLING"] if _covers(t, r["product_family"]))
         elif r["application"] == "GENERAL TURNING":
             r["tool_families"] = sorted(families["GENERAL TURNING"])
-        else:      # grooving, threading: no WIDIA cutting data yet
+        elif r["application"] == "PARTING AND GROOVING" and "WGC" in r["product_family"]:
+            # the catalog's one grooving speed table is for the WGC cut-off inserts
+            r["tool_families"] = sorted(families["PARTING AND GROOVING"])
+        else:      # other grooving, threading: the catalog prints no speeds for them
             r["tool_families"] = []
 
 

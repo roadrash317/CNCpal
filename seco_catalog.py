@@ -158,7 +158,8 @@ def _family(lines, kind: str) -> str:
     for y, ws in lines[:8]:
         t = " ".join(w[4] for w in ws)
         if f"- {kind}" in t:
-            return t.split(f" - {kind}")[0].strip()
+            # "R217/220.69-12 - Cutting data", also "335.29 Round 5- Cutting data" (no space before the dash)
+            return re.split(rf"\s*-\s*{kind}", t)[0].strip()
     return ""
 
 

@@ -124,6 +124,34 @@ def tool_to_cutting_row(tool: CuttingToolSpec, source: str = "") -> Dict[str, An
     }
 
 
+DIAMETER_NOTE = "applies to tools nearest this printed diameter: halfway to the neighbouring printed diameters"
+
+
+def band_point_diameters(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Cutting data printed per tool diameter (9, 10, 11 mm) is stored as a band reaching halfway to the
+    neighbouring printed diameters (9.5-10.5), so a tool between two printed sizes (a 9.7 mm drill) finds
+    the nearest one in insert_cutting_data. Only rows printed for one diameter (dc_min = dc_max) in a
+    table of several diameters are changed; the printed value is kept in modifiers.printed_diameter_mm."""
+    groups: Dict[tuple, List[Dict[str, Any]]] = {}
+    for r in rows:
+        d0, d1 = r.get("dc_min_mm"), r.get("dc_max_mm")
+        if d0 is not None and d0 == d1 and not (r.get("modifiers") or {}).get("printed_diameter_mm"):
+            k = tuple((CUTTING_DATA_DEFAULTS | r).get(c) for c in CUTTING_DATA_KEY if c not in ("dc_min_mm", "dc_max_mm"))
+            groups.setdefault(k, []).append(r)
+    for rs in groups.values():
+        pts = sorted({float(r["dc_min_mm"]) for r in rs})
+        if len(pts) < 2:
+            continue
+        for r in rs:
+            p = float(r["dc_min_mm"])
+            i = pts.index(p)
+            lo = (pts[i - 1] + p) / 2 if i else max(p - (pts[1] - p) / 2, 0.01)
+            hi = (p + pts[i + 1]) / 2 if i + 1 < len(pts) else p + (p - pts[i - 1]) / 2
+            r["dc_min_mm"], r["dc_max_mm"] = round(lo, 3), round(hi, 3)
+            r["modifiers"] = (r.get("modifiers") or {}) | {"printed_diameter_mm": p, "diameter_note": DIAMETER_NOTE}
+    return rows
+
+
 def upsert_rows(supabase: Client, table: str, rows: List[Dict[str, Any]], key: List[str],
                 batch_size: int = 500) -> int:
     """Insert or update rows in batches; returns the number of rows written.
@@ -132,7 +160,7 @@ def upsert_rows(supabase: Client, table: str, rows: List[Dict[str, Any]], key: L
     (e.g. an insert printed on two catalog pages) are collapsed, keeping the first one.
     """
     if table == "cutting_data":
-        rows = [CUTTING_DATA_DEFAULTS | row for row in rows]
+        rows = band_point_diameters([CUTTING_DATA_DEFAULTS | row for row in rows])
     unique: Dict[tuple, Dict[str, Any]] = {}
     for row in rows:
         unique.setdefault(tuple(row.get(k) if row.get(k) is not None else "" for k in key), row)

@@ -17,6 +17,7 @@ from typing import Dict, List, Tuple
 import pymupdf
 
 from kennametal_catalog import GRADE_RE as KMT_GRADE_RE, _letter_blocks, parse_kennametal
+from kennametal_starting import parse_starting_speeds_table_page
 from sandvik_catalog import _cx, _lines
 
 BRAND = "Widia"
@@ -169,7 +170,14 @@ def parse_widia(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                 r["tool_family"] = products[r["page"]]
         for page in doc:
             t = page.get_text()
-            if "Recommended Starting Speeds" in t and "m/min" in t:
+            head = t[:120]
+            if "Recommended Starting Speeds" in t and any(c in head for c in ("Grooving", "Cut-Off", "Threading")):
+                # grooving / threading: the Kennametal "Recommended Starting Speeds" layout
+                r, w = parse_starting_speeds_table_page(page, source)
+                for x in r:
+                    x["brand"] = BRAND
+                    x["material"] = x["material"].replace("Kennametal ", "Widia ", 1)
+            elif "Recommended Starting Speeds" in t and "m/min" in t:
                 r, w = parse_starting_speeds_page(page, source)
             elif "Cutting Speed Recommendation" in t and "Metric" in t:
                 r, w = parse_turning_start_page(page, source)

@@ -23,23 +23,26 @@ import load_widia_inserts
 import seco_inserts
 
 COLUMNS = ("brand,iso_code,ansi_code,insert_shape,chipbreaker,corner_radius_mm,grade,iso_group,recommendation,"
-           "product_family,application,insert_size,dc_min_mm,dc_max_mm,source,page")
+           "product_family,application,insert_size,dc_min_mm,dc_max_mm,tool_families,source,page")
 
 
 def link(db, brand: str, rows):
     if brand == "Seco Tools":
-        mill = [r for r in rows if r["application"] == "MILLING"]
+        # milling insert pages only; solid tools keep the links load_seco_tools.py gave them
+        mill = [r for r in rows if r["application"] == "MILLING" and r["source"] == "seco_milling_2026_sn2.pdf"]
         cutting = fetch_all(db, "cutting_data", "tool_family,modifiers", brand=brand, application="MILLING")
         unlinked = seco_inserts.link_cutters(mill, cutting)
         print(f"  Seco milling cutter families with no linked insert: {len(unlinked)}")
-        for r in rows:
-            r.setdefault("tool_families", [])
     elif brand == "Kennametal":
+        # turning insert pages; the Vol. 2 tools (load_kennametal_tools.py) keep their own links
         for r in rows:
-            r["tool_families"] = load_kennametal_inserts.tool_families(r)
+            if r["application"] in ("GENERAL TURNING", "PARTING AND GROOVING", "THREAD TURNING"):
+                r["tool_families"] = load_kennametal_inserts.tool_families(r)
     elif brand == "ISCAR":
+        # the turning inserts built from insert_feed_ranges; load_iscar_tools.py links the rest itself
         for r in rows:
-            r["tool_families"] = iscar_inserts.TABLES.get(r["application"], [])
+            if r["application"] == "GENERAL TURNING":
+                r["tool_families"] = iscar_inserts.TABLES["GENERAL TURNING"]
     elif brand == "Widia":
         load_widia_inserts.link_tool_families(rows, fetch_all(db, "cutting_data", "application,tool_family",
                                                               brand=brand))
