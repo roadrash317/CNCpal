@@ -6,6 +6,8 @@ Usage: python load_ingersoll.py Gold-Rush_Unified_Catalog.pdf [--dry-run]
   (ingersoll_catalog.parse_group_tables: center drills 45Z, Spot-In FAK / Y, DR solid carbide drills,
   QuadDrill Q / QA / QF, QuadBore 15S / 15C, gun drills), SFM / in/rev converted to metric. This
   loader replaces all Ingersoll cutting rows on each run.
+* cutting_data: the QwikTwist replaceable point drill table (ingersoll_catalog.parse_qwiktwist): VDI
+  groups with speed / feed cells merged over several groups, read from the drawn cell borders.
 * cutting_data: the milling operating guidelines (end, face, contour mills, slotters; pdf pages 344-380)
   keyed on named material classes (ingersoll_catalog.parse_named_tables): SFM and feed per insert (stored
   as fz) per series, one row per grade the table ranks for that material (rank in modifiers.grade_rank;
@@ -20,7 +22,7 @@ import collections
 import sys
 
 from cncpal_common import CUTTING_DATA_KEY, check_cutting_row, get_supabase, upsert_rows
-from ingersoll_catalog import BRAND, parse_group_tables, parse_named_tables
+from ingersoll_catalog import BRAND, parse_group_tables, parse_named_tables, parse_qwiktwist
 from ingersoll_material_codes import copy_codes
 
 SOURCE = "Ingersoll Gold-Rush Unified Catalog"
@@ -32,9 +34,10 @@ def main() -> None:
         raise SystemExit(__doc__)
     dry = "--dry-run" in sys.argv
     rows, warnings = parse_group_tables(args[0], SOURCE)
-    named, more = parse_named_tables(args[0], SOURCE)
-    rows += named
-    warnings += more
+    for parse in (parse_named_tables, parse_qwiktwist):
+        more_rows, more = parse(args[0], SOURCE)
+        rows += more_rows
+        warnings += more
     for w in warnings:
         print(f"⚠️ {w}")
     bad = [(r, check_cutting_row(r)) for r in rows if check_cutting_row(r)]

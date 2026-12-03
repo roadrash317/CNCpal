@@ -171,8 +171,9 @@ def parse_group_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                         if any(filled) and not all(filled):
                             merged = True
                 if merged:
-                    warnings.append(f"{where}: table at x={num_x:.0f} has merged cells (one value for several "
-                                    "material groups); not read")
+                    if "REPLACEABLE POINT DRILLS" not in page.get_text():      # QwikTwist: parse_qwiktwist
+                        warnings.append(f"{where}: table at x={num_x:.0f} has merged cells (one value for "
+                                        "several material groups); not read")
                     continue
                 title = _title(lines, a[1], x0, x1)
                 series = series_of(title)
@@ -303,7 +304,32 @@ def _vrules(page: pymupdf.Page, x_min: float, y0: float, y1: float) -> List[Tupl
     return sorted(out.items())
 
 
-def _rules(page: pymupdf.Page) -> List[Tuple[float, float, float]]:
+def _visible_rules(page: pymupdf.Page) -> List[Tuple[float, float, float]]:
+    """horizontal stroked lines that no later-drawn filled box hides (QwikTwist draws a full grid, then
+    paints the merged cells over it)"""
+    drs = page.get_drawings()
+    fills = [(dr["seqno"], it[1]) for dr in drs if dr.get("fill") is not None
+             for it in dr["items"] if it[0] == "re" and it[1].width > 10 and it[1].height > 10]
+    segs = []
+    for dr in drs:
+        if dr["type"] == "f":
+            continue
+        for it in dr["items"]:
+            if it[0] == "l" and abs(it[1].y - it[2].y) < 0.6 and abs(it[1].x - it[2].x) > 3:
+                x0, x1, y = min(it[1].x, it[2].x), max(it[1].x, it[2].x), (it[1].y + it[2].y) / 2
+                # judge each piece by the box over it: split at 10 pt steps
+                xs = [x0 + k * 10 for k in range(int((x1 - x0) // 10) + 1)] + [x1]
+                for a, b in zip(xs, xs[1:]):
+                    m = (a + b) / 2
+                    if not any(sq > dr["seqno"] and r.x0 + 1 < m < r.x1 - 1 and r.y0 + 1 < y < r.y1 - 1 for sq, r in fills):
+                        segs.append((a, b, y))
+    return segs
+
+
+def _rules(page: pymupdf.Page, boxes: bool = True) -> List[Tuple[float, float, float]]:
+    """horizontal rules (x0, x1, y); with boxes, also the top and bottom edges of wide boxes (tables drawn
+    as row bands instead of lines). Not for tables whose rows each sit on a background box over merged
+    cells (QwikTwist), where every row edge would split the merged cells."""
     segs = []
     for dr in page.get_drawings():
         for it in dr["items"]:
@@ -315,7 +341,7 @@ def _rules(page: pymupdf.Page) -> List[Tuple[float, float, float]]:
                 r = it[1]
                 if r.height < 1.2 and r.width > 3:
                     segs.append((r.x0, r.x1, (r.y0 + r.y1) / 2))
-                elif r.width > 100:                        # a row band's box: its top and bottom edges
+                elif boxes and r.width > 100:              # a row band's box: its top and bottom edges
                     segs += [(r.x0, r.x1, r.y0), (r.x0, r.x1, r.y1)]
     return segs
 
@@ -594,4 +620,90 @@ def parse_named_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                                                         if lo and hi > 10 * lo else {}),
                                         "source": source, "page": page.number + 1,
                                     })
+    return rows, warnings
+
+
+# ---------------------------------------------------------------------------
+# QwikTwist replaceable point drills: one table keyed on VDI groups whose speed and feed cells span
+# several groups (merged cells). The cells are read from the drawn rules: each value goes to every group
+# whose row lies inside its cell; a cell holding two values (ISO S feeds) gives each group the nearer one.
+
+QT_FAMILY = "Ingersoll QwikTwist Replaceable Point Drills"
+QT_GRADE = "QwikTwist"
+QT_DIA_RE = re.compile(r"D=(\d*\.\d+)-(\d*\.\d+)")
+
+
+def parse_qwiktwist(path: str, source: str) -> Tuple[List[Dict], List[str]]:
+    rows: List[Dict] = []
+    warnings: List[str] = []
+    with pymupdf.open(path) as doc:
+        for page in doc:
+            text = page.get_text()
+            if "REPLACEABLE POINT DRILLS OPERATING GUIDELINES" not in text or "Feed vs. Drill Diameter" not in text:
+                continue
+            where = f"page {page.number + 1}"
+            words = page.get_text("words")
+            segs = _visible_rules(page)
+            num = next(w for w in words if w[4] == "Number")
+            speed = next(w for w in words if w[4] == "Speed")
+            top = num[3] + 2
+            groups = sorted(((int(w[4]), (w[1] + w[3]) / 2) for w in words
+                             if re.fullmatch(r"\d{1,2}", w[4]) and abs(_cx(w) - _cx(num)) < 15 and w[1] > top),
+                            key=lambda g: g[0])
+            if [g for g, _ in groups] != list(range(1, 42)):
+                warnings.append(f"{where}: QwikTwist group numbers not 1-41; skipped")
+                continue
+            bottom = groups[-1][1] + 12
+            cols = [("speed", _cx(speed), None)]
+            for w in words:
+                m = QT_DIA_RE.fullmatch(w[4])
+                if m:
+                    cols.append(("feed", _cx(w), (float(m.group(1)), float(m.group(2)))))
+
+            def values(x, pat, anchor=None):
+                """{group: (text, y)} for the column at x, from its drawn cells; where a cell holds several
+                values, each group takes the one nearest its anchor y (default: its own row)"""
+                ys = sorted({round(y, 1) for x0, x1, y in segs if x0 - 0.5 <= x <= x1 + 0.5 and top < y < bottom + 4})
+                bounds = [top] + [y for y in ys if y > top + 3] + [bottom + 5]
+                vals = [(w[4], (w[1] + w[3]) / 2) for w in words
+                        if abs(_cx(w) - x) < 25 and top < w[1] < bottom and re.fullmatch(pat, w[4])]
+                out = {}
+                for g, gy in groups:
+                    lo = max(b for b in bounds if b <= gy)
+                    hi = min(b for b in bounds if b > gy)
+                    inside = [v for v in vals if lo < v[1] < hi]
+                    if inside:
+                        ay = (anchor or {}).get(g, gy)
+                        out[g] = min(inside, key=lambda v: abs(v[1] - ay)) + ((lo + hi) / 2,)
+                return out
+
+            # a feed cell holding two values (ISO S) splits along the speed cells: anchor on their middles
+            sfm = values(cols[0][1], r"\d+-\d+")
+            mid = {g: v[2] for g, v in sfm.items()}
+            for _, x, (d0, d1) in cols[1:]:
+                feeds = values(x, r"\.\d+-\.\d+", mid)
+                for g, _ in groups:
+                    if g not in sfm:
+                        continue                          # blank speed cell: not recommended (H 40-41)
+                    if g not in feeds:
+                        warnings.append(f"{where}: QwikTwist group {g} D={d0}-{d1}: no feed; skipped")
+                        continue
+                    lo, hi = (float(v) for v in sfm[g][0].split("-"))
+                    f0, f1 = (float(v) for v in feeds[g][0].split("-"))
+                    rows.append({
+                        "brand": BRAND, "grade": QT_GRADE, "catalog_number": "", "tool_family": QT_FAMILY,
+                        "operation": "", "iso_group": iso_of(g), "material_code": str(g), "cmc_no": "",
+                        "material": f"VDI 3323 group {g}", "hardness_hb": None, "hardness": "",
+                        "application": "DRILLING", "feed_type": "fn", "values_paired": False,
+                        "dc_min_mm": round(d0 * 25.4, 3), "dc_max_mm": round(d1 * 25.4, 3),
+                        "fn_min_mm_rev": round(f0 * 25.4, 4), "fn_mid_mm_rev": None,
+                        "fn_max_mm_rev": round(f1 * 25.4, 4),
+                        "vc_at_fn_min_m_min": round(lo * SFM_TO_M, 1), "vc_at_fn_mid_m_min": None,
+                        "vc_at_fn_max_m_min": round(hi * SFM_TO_M, 1),
+                        "modifiers": {"printed_inch": {"sfm": [lo, hi], "ipr": [f0, f1], "diameter_in": [d0, d1]},
+                                      "series": "QwikTwist",
+                                      "note": "speeds and feeds are independent ranges; start at the midpoint; "
+                                              "one printed cell covers several material groups"},
+                        "source": source, "page": page.number + 1,
+                    })
     return rows, warnings
