@@ -35,6 +35,7 @@ python load_materials.py --sandvik sandvik_turning.pdf --kennametal kennametal_v
 
 Then compute the derived layers. Re-run both after loading new cutting data or materials:
 ```bash
+python add_materials.py          # materials no brand lists, keyed by EN designation / UNS (ADI EN-GJS-1050-6, beta Ti UNS R56410)
 python infer_material_codes.py   # layer 1: a brand's group for materials its own list leaves out (flagged inferred)
                                  #   (ISCAR's VDI groups vote too; a short hand table, HAND, covers common grades the votes can't place)
                                  #   Sandvik groups its list leaves out (wrought Al, copper alloys, pure Ti, Fe superalloys, chilled iron,

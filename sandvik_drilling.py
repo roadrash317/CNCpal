@@ -13,6 +13,7 @@ Each output row is one material x grade x feed diameter range; its speeds come f
 range that contains that diameter range. Anything that cannot be placed exactly (a row with no
 partner on the facing page, a number outside every column) skips the spread with a warning.
 """
+import collections
 import re
 from typing import Dict, List, Optional, Tuple
 
@@ -296,18 +297,25 @@ def parse_drilling_blocks(page: pymupdf.Page, source: str) -> Tuple[List[Dict], 
         block_lines = [(y, ws) for y, ws in body_all if y0 <= y < y1]
         diam_x = block[0][2][0]
         group = next((g for y, g in reversed(letters) if y < y1), "")
-        mc = cmc = hardness = ""
+        hardness = ""
         hb = None
         grades: List[Tuple[str, List[float]]] = []
-        desc_words: List[str] = []
+        desc_words: List[Tuple[float, str]] = []
+        # A block can serve several MC codes, each on its own line with its CMC number under it
+        # (CoroDrill 880: M3.1.Z.AQ / M3.2.Z.AQ; S2.0.Z.AN(20.21) / S2.0.Z.AG / S2.0.C.NS): rows for every one.
+        codes: List[List] = []          # [mc, cmc, y]
+        cmcs: List[str] = []
         for y, ws in block_lines:
             left = [w for w in ws if w[0] < diam_x - 3]
             for w in left:
                 t = w[4]
-                if MC_RE.match(t):
-                    mc = _normalize_mc(t)
+                m = re.fullmatch(r"(.+?)\((\d{2}\.\d{1,2})\)", t)   # "S2.0.Z.AN(20.21)": code and CMC fused
+                if m and MC_RE.match(m[1]):
+                    codes.append([_normalize_mc(m[1]), m[2], y])
+                elif MC_RE.match(t):
+                    codes.append([_normalize_mc(t), "", y])
                 elif re.fullmatch(r"\(?\d{2}\.\d{1,2}\)?", t) and w[0] < 100:
-                    cmc = t.strip("()")
+                    cmcs.append(t.strip("()"))
             # grade + its speeds: "4324 230 320 370" (DS20) or "4324 230-370" (880)
             gi = next((k for k, w in enumerate(left) if re.fullmatch(r"\d{4}|H13A|N1\d4", w[4])
                        and k + 1 < len(left) and (NUM_RE.match(left[k + 1][4]) or RANGE2_RE.match(left[k + 1][4]))), None)
@@ -322,19 +330,56 @@ def parse_drilling_blocks(page: pymupdf.Page, source: str) -> Tuple[List[Dict], 
                     return [], [f"{where}: grade {left[gi][4]} has an unrecognised speed entry; page skipped"]
                 grades.append((_normalize_grade(left[gi][4]), vc))
                 left = left[:gi]
+            rm = any(w[4] == "Rm" for w in left) or hardness.startswith("Rm")
             for w in left:
                 t = w[4]
-                if (t in ISO_GROUPS and w[0] < 60) or MC_RE.match(t) or re.fullmatch(r"\(?\d{2}\.\d{1,2}\)?", t):
+                if (t in ISO_GROUPS and w[0] < 60) or MC_RE.match(t) or re.fullmatch(r"\(?\d{2}\.\d{1,2}\)?", t) \
+                        or re.fullmatch(r".+?\(\d{2}\.\d{1,2}\)", t) and MC_RE.match(t.split("(")[0]):
                     continue
-                if RANGE2_RE.match(t) and float(RANGE2_RE.match(t).group(2)) > 20:   # HB range "90-200"
-                    hardness = f"{t} HB"
+                if t in ("(Mpa)", "(MPa)") and rm:
+                    continue
+                if t == "Rm" and w[0] > 180:          # tensile strength in the hardness column (titanium)
+                    hardness = hardness or "Rm"
+                elif RANGE2_RE.match(t) and float(RANGE2_RE.match(t).group(2)) > 20:   # HB range "90-200"
+                    hardness = f"Rm {t} MPa" if rm else f"{t} HB"
                 elif NUM_RE.match(t) and 50 <= float(t) <= 700 and not hardness and w[0] > 120:
                     hb = float(t); hardness = f"{t} HB"
                 else:
-                    desc_words.append(t)
+                    desc_words.append((y, t))
+        if hardness == "Rm":
+            hardness = ""
+        if not codes:
+            codes = [["", "", y0]]
+        free = [c for c in cmcs if c not in {cc for _, cc, _ in codes}]
+        for c in codes:                  # each code's CMC number is the next one printed under it
+            if not c[1] and free:
+                c[1] = free.pop(0)
         if not grades:
-            warnings.append(f"{where}: block {mc or b + 1} has no grades; skipped")
+            warnings.append(f"{where}: block {codes[0][0] or b + 1} has no grades; skipped")
             continue
+        # the description lines go with the nearest code when every code has its own (page 352's titanium:
+        # "alpha ... annealed" / "alpha+beta aged, beta ..."); otherwise all codes share the block's text
+        mine = collections.defaultdict(list)
+        for y, t in desc_words:
+            mine[min(range(len(codes)), key=lambda i: abs(codes[i][2] - y))].append(t)
+        own = all(len(mine[i]) >= 5 for i in range(len(codes)))
+        for i, (mc, cmc, _) in enumerate(codes):
+            desc = " ".join(mine[i]) if own else " ".join(t for _, t in desc_words)
+            try:
+                out += _block_rows(block, mc, cmc, desc, group, hardness, hb, grades, where, warnings, family,
+                                   operation, col_names, first_col_x, start_note, central_note, source, page)
+            except _SkipPage as e:
+                return [], [str(e)]
+    return out, warnings
+
+
+class _SkipPage(Exception):
+    pass
+
+
+def _block_rows(block, mc, cmc, desc, group, hardness, hb, grades, where, warnings, family, operation,
+                col_names, first_col_x, start_note, central_note, source, page) -> List[Dict]:
+        out: List[Dict] = []
         if mc:
             # Some pages centre one ISO letter in a tall cell for several blocks. Sandvik's MC code
             # starts with the ISO group, except P5 (ferritic/martensitic stainless), which is ISO M.
@@ -349,7 +394,7 @@ def parse_drilling_blocks(page: pymupdf.Page, source: str) -> Tuple[List[Dict], 
                     continue
                 x, name = min(col_names, key=lambda c: abs(c[0] - _cx(w)))
                 if abs(x - _cx(w)) > 14:
-                    return [], [f"{where}: feed value {w[4]} at x={w[0]:.0f} is outside every column; page skipped"]
+                    raise _SkipPage(f"{where}: feed value {w[4]} at x={w[0]:.0f} is outside every column; page skipped")
                 if w[4] == "-":
                     continue
                 fmin, fmax = (float(v) for v in RANGE2_RE.match(w[4]).groups())
@@ -358,7 +403,7 @@ def parse_drilling_blocks(page: pymupdf.Page, source: str) -> Tuple[List[Dict], 
                         "brand": BRAND, "grade": grade, "catalog_number": "",
                         "tool_family": family, "operation": f"{operation}; {name}" if operation else name,
                         "iso_group": group, "material_code": mc, "cmc_no": cmc,
-                        "material": " ".join(desc_words), "hardness": hardness, "hardness_hb": hb,
+                        "material": desc, "hardness": hardness, "hardness_hb": hb,
                         "application": "DRILLING", "feed_type": "fn", "values_paired": False,
                         "dc_min_mm": dlo, "dc_max_mm": dhi,
                         "fn_min_mm_rev": fmin, "fn_max_mm_rev": fmax,
@@ -370,7 +415,7 @@ def parse_drilling_blocks(page: pymupdf.Page, source: str) -> Tuple[List[Dict], 
                                         if start_note else {}) | central_note,
                         "source": source, "page": page.number + 1,
                     })
-    return out, warnings
+        return out
 
 
 def is_drilling_block_page(text: str) -> bool:
