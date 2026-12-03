@@ -162,7 +162,9 @@ def main() -> None:
     fields = ",".join(("grade", "material_code", "cmc_no", "vc_at_fn_min_m_min", "vc_at_fn_mid_m_min",
                        "vc_at_fn_max_m_min") + TOOL + FEEDS)
     cutting = fetch_all(db, "cutting_data", fields)
-    codes = fetch_all(db, "material_codes", "brand,scheme,code,wnr", inferred=False)
+    # parent-class links (derive_parent_codes.py) aren't the brand's placement of the material
+    codes = [c for c in fetch_all(db, "material_codes", "brand,scheme,code,wnr,narrower_codes", inferred=False)
+             if not c["narrower_codes"]]
     # WIDIA prints no material list but uses Kennametal's groups verbatim; its codes are copied from
     # Kennametal's list (see load_widia.py), so they count like catalog codes here
     codes += fetch_all(db, "material_codes", "brand,scheme,code,wnr", brand="Widia")

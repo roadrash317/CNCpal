@@ -177,7 +177,9 @@ def main() -> None:
     db = get_supabase()
     materials = fetch_all(db, "materials", "wnr,din_en,aisi_sae,uns,names")
     try:
-        catalog = fetch_all(db, "material_codes", "brand,scheme,code,wnr", inferred=False)
+        # parent-class links (derive_parent_codes.py) aren't the brand's placement of the material
+        catalog = [c for c in fetch_all(db, "material_codes", "brand,scheme,code,wnr,narrower_codes", inferred=False)
+                   if not c["narrower_codes"]]
     except Exception:
         if not dry:
             raise
@@ -225,9 +227,9 @@ def main() -> None:
     print(f"{len(rows)} inferred codes; families: {dict(collections.Counter(family.values()).most_common(6))} ...")
     if dry:
         return
-    # only this script's own rows: other inferred rows (e.g. WIDIA's, from load_widia.py) stay
     # only this script's own rows (each brand's target scheme): other inferred rows (WIDIA's from
-    # load_widia.py, Seco's old-SMG crosswalk from map_old_smg.py) stay
+    # load_widia.py, Seco's old-SMG crosswalk from map_old_smg.py) stay; inferred parent-class links go
+    # too: run derive_parent_codes.py afterwards
     for brand, scheme in TARGETS.items():
         db.table("material_codes").delete().eq("inferred", True).eq("brand", brand).eq("scheme", scheme).execute()
     db.table("material_codes").delete().eq("inferred", True).eq("source", HAND_SOURCE).execute()
