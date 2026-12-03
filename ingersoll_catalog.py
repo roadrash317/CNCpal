@@ -707,3 +707,215 @@ def parse_qwiktwist(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                         "source": source, "page": page.number + 1,
                     })
     return rows, warnings
+
+
+# ---------------------------------------------------------------------------
+# Chip Surfer and other solid carbide milling guidelines (pdf pages 462-470): rows by material block and
+# diameter, in inch units. Each table type has its own column layout; rows are read line by line.
+
+CS_CLASSES = [
+    # (key, pattern on the block label, VDI 3323 groups or W.-Nr.); first match wins
+    ("Hardened steel 48-54 HRC", r"Hardened.*48\s*-\s*54", {"groups": ["38"]}),
+    ("Hardened steel 54-63 HRC", r"Hardened.*54\s*-\s*63", {"groups": ["39"]}),
+    ("Hardened steel > 63 HRC", r"Hardened.*>\s*63", {"groups": ["39"]}),
+    ("Hardened steel < 50 HRC", r"Hardened.*<\s*50", {"groups": ["38"]}),
+    ("Hardened steel < 58 HRC", r"Hardened.*<\s*58", {"groups": ["38", "39"]}),
+    ("Alloyed / tool steel", r"Alloyed\s*/\s*Tool", {"groups": ["6", "7", "8", "9", "10", "11"]}),
+    ("Tool steel", r"^Tool Steel", {"groups": ["10"]}),
+    ("Stainless steel, any", r"Stainless", {"groups": ["12", "13", "14"]}),
+    ("Gray cast iron", r"Gray Cast", {"groups": ["15", "16"]}),
+    ("Cast alloys (nodular, malleable iron)", r"Cast alloys", {"groups": ["17", "18", "19", "20"]}),
+    ("High carbon steel", r"High Carbon", {"groups": ["4", "5"]}),
+    ("Unalloyed steel", r"Unalloyed", {"groups": ["1", "2", "3"]}),
+    ("Super alloys", r"Super", {"groups": ["31", "32", "33", "34", "35"]}),
+    ("Aluminum", r"Alumin", {"groups": ["21", "22"]}),
+    ("Plastics", r"Plastics", {"groups": ["29", "30"]}),
+    ("Copper", r"Copper", {"groups": ["26", "27", "28"]}),
+    ("Steel", r"^Steel", {"groups": ["1", "2", "3", "4", "5", "6", "7", "8", "9"]}),
+]
+CS_ISO = {"Stainless steel, any": "M", "Gray cast iron": "K", "Cast alloys (nodular, malleable iron)": "K",
+          "Super alloys": "S", "Aluminum": "N", "Plastics": "N", "Copper": "N"}
+CS_NUM = re.compile(r"^[.\d]")
+
+
+def cs_class(label: str) -> Optional[str]:
+    return next((k for k, pat, _ in CS_CLASSES if re.search(pat, label, re.I)), None)
+
+
+def _cs_iso(key: str) -> str:
+    return "H" if key.startswith("Hardened") else CS_ISO.get(key, "P")
+
+
+def _chunks(line) -> List[Tuple[float, str]]:
+    """join pieces printed apart (".0015" "-" ".0030") into values: [(centre x, text)]"""
+    out: List[List] = []
+    for w in sorted(line, key=lambda w: w[0]):
+        if out and w[0] - out[-1][1] < 5:
+            out[-1][1] = w[2]
+            out[-1][2] += w[4]
+        else:
+            out.append([w[0], w[2], w[4]])
+    return [((a + b) / 2, t.replace("–", "-")) for a, b, t in out]
+
+
+def _range(t: str) -> Optional[Tuple[float, float]]:
+    """'.0015-.0030' / '650-950' / '.012' -> (lo, hi), in printed order sorted"""
+    nums = [float(x) for x in re.findall(r"\d*\.?\d+", t)]
+    if not nums or len(nums) > 2:
+        return None
+    return (min(nums), max(nums))
+
+
+def _cs_blocks(words, x_data: float):
+    """[(block label, [data line chunks right of x_data])] in page order"""
+    blocks: List[List] = []
+    for ln in _words_lines(words):
+        label = " ".join(w[4] for w in ln if w[2] < x_data - 3)
+        data = [c for c in _chunks([w for w in ln if w[0] >= x_data - 3]) if CS_NUM.match(c[1])]
+        if re.match(r"Workpiece|Series|SERIES|,", label):           # header / series lines, not materials
+            label = ""
+        if label and not re.fullmatch(r"[PMKNSH]|[<>\d].*", label):
+            blocks.append([label, []])
+        elif label and blocks:
+            blocks[-1][0] += " " + label
+        if data and blocks:
+            blocks[-1][1].append(data)
+    return blocks
+
+
+def _cs_row(key, grade, family, op, dc, vc, fz, mods, source, page, label):
+    d0, d1 = dc
+    return {"brand": BRAND, "grade": grade, "catalog_number": "", "tool_family": family, "operation": op,
+            "iso_group": _cs_iso(key), "material_code": key, "cmc_no": "", "material": label,
+            "hardness_hb": None, "hardness": (re.search(r"[<>]?\s*\d+\s*-?\s*\d*\s*HRC", label) or [""])[0],
+            "application": "MILLING", "feed_type": "fz", "values_paired": False,
+            "dc_min_mm": round(d0 * 25.4, 3) if d0 else None, "dc_max_mm": round(d1 * 25.4, 3) if d1 else None,
+            "fn_min_mm_rev": round(fz[0] * 25.4, 4), "fn_mid_mm_rev": None, "fn_max_mm_rev": round(fz[1] * 25.4, 4),
+            "vc_at_fn_min_m_min": round(vc[0] * SFM_TO_M, 1), "vc_at_fn_mid_m_min": None,
+            "vc_at_fn_max_m_min": round(vc[1] * SFM_TO_M, 1),
+            "modifiers": {"printed_inch": {"sfm": list(vc), "fz_in": list(fz), "diameter_in": [d0, d1]}} | mods,
+            "source": source, "page": page}
+
+
+def parse_chip_surfer(path: str, source: str) -> Tuple[List[Dict], List[str]]:
+    rows: List[Dict] = []
+    warnings: List[str] = []
+    with pymupdf.open(path) as doc:
+        pages = {n: doc[n - 1] for n in range(455, 475)}
+        texts = {n: p.get_text() for n, p in pages.items()}
+
+        def bad(n, what):
+            warnings.append(f"page {n}: {what}")
+
+        for n, page in pages.items():
+            t = texts[n]
+            words = page.get_text("words")
+            # 1. Chip Surfer round line ball nose / end mills: speed and fz for 4 cuts; engagement on the next page
+            if "STANDARD BALL NOSE AND END MILLS" in t and "Feed rate per tooth" in t:
+                eng = next((m for m in range(n + 1, n + 3) if "STANDARD BALL NOSE" in texts.get(m, "")
+                            and "Cutting depth" in texts[m]), None)
+                eng_rows = [r for _, rs in _cs_blocks(pages[eng].get_text("words"), 140) for r in rs] if eng else []
+                family = "Ingersoll Chip Surfer round line ball nose / end mills"
+                ops = [("ball nose roughing (copy milling)", "ball"), ("ball nose finishing (copy milling)", "ball"),
+                       ("full slot", "slot"), ("shoulder", "end")]
+                k = 0
+                for label, data in _cs_blocks(words, 140):
+                    key = cs_class(label)
+                    for line in data:
+                        e = eng_rows[k] if k < len(eng_rows) else None
+                        k += 1
+                        if not key:
+                            bad(n, f"Chip Surfer block {label!r} not a known class; skipped")
+                            continue
+                        if len(line) != 9:
+                            bad(n, f"Chip Surfer {key}: {len(line)} values on a row, not 9; skipped")
+                            continue
+                        dc = _range(line[0][1])
+                        ap_ball = ap_end = ae = None
+                        if e and len(e) == 4:
+                            ap_ball, ap_end = (_range(e[1][1]) or [None])[0], (_range(e[2][1]) or [None])[0]
+                            ae = float(e[3][1].rstrip("%"))
+                        for i, (op, kind) in enumerate(ops):
+                            vc, fz = _range(line[1 + i][1]), _range(line[5 + i][1])
+                            if not vc or not fz:
+                                continue
+                            eng_m = {"ap_x_dc": ap_ball if kind == "ball" else ap_end}
+                            if kind != "slot" and ae is not None:
+                                eng_m["ae_pct"] = ae
+                            grades = ["IN05S"] if key in ("Aluminum", "Plastics") else ["IN2005", "IN2006"]
+                            for g in grades:
+                                rows.append(_cs_row(key, g, family, op, dc, vc, fz,
+                                                    {k2: v for k2, v in eng_m.items() if v is not None}
+                                                    | {"series": "Chip Surfer round line",
+                                                       "engagement_page": eng,
+                                                       "grade_note": "IN05S for aluminum and duroplastics, "
+                                                                     "IN2005 / IN2006 for other materials"},
+                                                    source, n, label))
+            # 2. High feed end mills (47A / 48A; 45A): diameter + radius, speed, fz, ap
+            elif re.search(r"HIGH FEED END MILL \(4 AND/OR 6 FLUTE\)|SERIES 45A - HI FEED", t):
+                is45 = "SERIES 45A" in t
+                family = "Ingersoll 45A hi feed 2 flute end mills" if is45 else \
+                    "Ingersoll Chip Surfer round line high feed end mills (47A, 48A)"
+                for label, data in _cs_blocks(words, 150):
+                    key = cs_class(label)
+                    if not key:
+                        bad(n, f"high feed block {label!r} not a known class; skipped")
+                        continue
+                    for line in data:
+                        vals = [c[1] for c in line]
+                        if len(vals) < 3:
+                            continue                                    # page number
+                        if len(vals) == 4 and "R" in vals[0]:            # ".375R.08": diameter and radius joined
+                            vals = vals[0].split("R", 1) + vals[1:]
+                            vals[1] = "R" + vals[1]
+                        if len(vals) != 5 or not vals[1].startswith("R"):
+                            bad(n, f"high feed {key}: row {vals} not read")
+                            continue
+                        d = float(vals[0])
+                        vc, fz, ap = _range(vals[2]), _range(vals[3]), _range(vals[4])
+                        rows.append(_cs_row(key, "45A" if is45 else "47A / 48A", family, "high feed", (d, d), vc, fz,
+                                            {"ap_x_dc": round(ap[1] / d, 3), "ap_in": ap[1],
+                                             "programming_radius_in": float(vals[1][1:]),
+                                             "series": "45A" if is45 else "47A, 48A"}, source, n, label))
+            # 3. 47Y solid carbide thread mills: one row per VDI group (the list on the page before), SFM and
+            #    fz per cutting diameter; "-" = not for that group
+            elif "SERIES 47Y" in t and "Feed (in/tooth)" in t:
+                grade = next((w[4] for w in words if GRADE_RE.match(w[4])), "47Y")
+                groups = [w[4] for w in sorted(pages[n - 1].get_text("words"), key=lambda w: w[1])
+                          if w[0] > 510 and w[1] > 150 and re.fullmatch(r"\d{1,2}|-", w[4])]
+                ws = sorted(words, key=lambda w: (round(w[1]), w[0]))
+                dias = [float(b[4]) for a, b in zip(ws, ws[1:]) if a[4] == "Ø" and re.fullmatch(r"\d\.\d{3}", b[4])]
+                lines = [ln for ln in (_chunks(l) for l in _words_lines(words))
+                         if ln and 60 < ln[0][0] < 110 and re.match(r"[\d-]", ln[0][1])]
+                if len(lines) != len(groups) or len(dias) != 12:
+                    bad(n, f"47Y: {len(lines)} rows for {len(groups)} groups, {len(dias)} diameters; skipped")
+                    continue
+                for g, line in zip(groups, lines):
+                    vc = _range(line[0][1])
+                    if g == "-" or not vc or len(line) != 13:
+                        continue
+                    for d, (_, f) in zip(dias, line[1:]):
+                        fz = _range(f)
+                        if not fz:
+                            continue
+                        r = _cs_row(g, grade, "Ingersoll 47Y solid carbide thread mills", "thread milling", (d, d),
+                                    vc, fz, {"series": "47Y", "note": "for cutters with a long cutting flute, "
+                                                                       "reduce the feed by 40 %"},
+                                    source, n, f"VDI 3323 group {g}")
+                        r["iso_group"] = iso_of(int(g))
+                        rows.append(r)
+            # 4. T-slotter 18T: full slot / side cut
+            elif "T-SLOTTER (18T)" in t:
+                for label, data in _cs_blocks(words, 140):
+                    key = cs_class(label)
+                    if not key:
+                        bad(n, f"T-slotter block {label!r} not a known class; skipped")
+                        continue
+                    for line in data:
+                        vals = [c[1] for c in line]
+                        if len(vals) != 4:
+                            continue
+                        for op, vc, fz in (("full slot", vals[0], vals[1]), ("side cut", vals[2], vals[3])):
+                            rows.append(_cs_row(key, "18T", "Ingersoll Chip Surfer T-slotter (18T)", op, (None, None),
+                                                _range(vc), _range(fz), {"series": "18T"}, source, n, label))
+    return rows, warnings
