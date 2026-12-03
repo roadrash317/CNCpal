@@ -47,7 +47,7 @@ def decode_en(name: str) -> Optional[Dict]:
         return {"family": "nodular_iron"}
     if re.search(r"GJMB|GJMW|GTS|GTW|FCMB|FCMW|FCMP|MALLEABLE", u):
         return {"family": "malleable_iron"}
-    if re.search(r"GJV|CGI", u):
+    if re.search(r"GJV|GGV|CGI", u):              # compacted graphite (vermicular) iron: EN-GJV-400, GGV-40
         return {"family": "cgi_iron"}
     # non-ferrous alloy formula names (major element first)
     if re.match(r"^(EN)?A[WC]?-?\d{4}|^G?-?AL|^ALMG|^ALSI|^ALCU|^ALZN|^AL\d", u) or u.startswith("ENAW") or u.startswith("ENAC"):
@@ -233,6 +233,9 @@ def decode(material: Dict) -> Dict:
             if not r:
                 continue
             if fam in ("stainless_austenitic", "stainless_ferritic_martensitic") and r["family"].startswith("stainless"):
+                out.update(r, decoded_from=f"W.-Nr. {material['wnr']} + name {c}")
+                break
+            if fam == "white_iron" and r["family"] == "cgi_iron":   # 0.99xx: no number group for CGI
                 out.update(r, decoded_from=f"W.-Nr. {material['wnr']} + name {c}")
                 break
             if fam == "nickel_base" and r["family"] == "cobalt_base":

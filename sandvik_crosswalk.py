@@ -21,11 +21,18 @@ Sandvik's descriptions, as printed in its tables:
   N3.3.U.UT free-cutting copper alloys, Pb >= 1 %
   S1.0.U.AN / AG iron-based superalloys, annealed / aged    S4.1.Z.UT commercially pure Ti
   H2.0.C.UT chilled cast iron
+Castings and compacted graphite iron (no other brand's group splits them) come from the material's own
+names: a cast designation printed first (GX5CrNi19-10, G-X 6 CrNi 18 9; Kennametal's shifted cells put
+back together) decoded for C, Cr, Ni, Mo, Nb / Ti and Cu (cast_code); EN-GJV / GGV names by tensile
+strength (cgi_code). derive_parent_codes.py adds each cast code's wrought group for the tables that print
+no cast row.
 Used by infer_material_codes.py (method 'crosswalk'); a code from Sandvik's own list always wins.
 """
 import json
 import re
 from typing import Dict, Optional, Set, Tuple
+
+from material_family import decode_en
 
 SOURCE = "crosswalk (Sandvik and ISCAR / Kennametal group descriptions)"
 
@@ -42,8 +49,11 @@ ISCAR_TEXT = {
     "31": "ISCAR 31 (iron-based heat-resistant, annealed)", "32": "ISCAR 32 (iron-based heat-resistant, aged)",
     "36": "ISCAR 36 (pure titanium)", "40": "ISCAR 40 (chilled cast iron)",
 }
+STAINLESS = {"stainless_austenitic", "stainless_ferritic_martensitic", "stainless_duplex"}
 FAMILY_OK = {"N1": {"aluminium"}, "N3": {"copper"}, "S1": {"iron_base_heat_resistant"},
-             "S4": {"titanium"}, "H2": {"white_iron"}}
+             "S4": {"titanium"}, "H2": {"white_iron"}, "K4": {"cgi_iron"},
+             "M1": STAINLESS, "M2": STAINLESS, "M3": STAINLESS, "P5": STAINLESS | {"iron_base_heat_resistant"},
+             "P3": STAINLESS | {"high_alloy", "iron_base_heat_resistant"}}
 
 
 def text(m: Dict) -> str:
@@ -73,6 +83,103 @@ def cast_al(t: str) -> bool:
     return bool(re.search(r"\bG[DK]?-Al|\bAC-\d|EN AC|\bA0\d{4}|\bA[12]\d{4}\b|\b[2-5]\d{2}\.\d\b", t))
 
 
+def cast_name(m: Dict) -> Optional[str]:
+    """The material's cast designation (GX5CrNiMo19-11-2, G-X 6 CrNi 18 9), if a brand prints one first.
+
+    Only a brand's first name counts: ISCAR lists GX12Cr13 after X12Cr13 for wrought 410. Kennametal's
+    columns are shifted (1.4404's UNS cell reads "S31603 GX 3 CrNiMo"), so a Kennametal cell counts
+    only when it holds nothing but the cast name, often without its numbers ("- GX 2 CrNiMoN" for
+    GX2CrNiMoN25-6-3, the numbers in the next cell)."""
+    names = m.get("names") or {}
+    first = [m.get("din_en") or ""] + [str(names.get(b, {}).get(k) or "") for b in ("sandvik", "seco", "iscar")
+                                         for k in ("din_en", "en", "din")]
+    for c in (x.split(";")[0].strip() for x in first):
+        if re.match(r"G-?\s?X\s?\d", c):
+            return c
+    return kennametal_cast_name(names.get("kennametal") or {})
+
+
+def kennametal_cast_name(k: Dict) -> Optional[str]:
+    """Kennametal's cross-reference cells are shifted: GX5CrNiCu16-4 reads en "CrNiCu 16-4 GX", uns "- GX 5";
+    GX2CrNiMoN25-6-3 reads en "25-6-3 GX 2", din "- GX 2 CrNiMoN". A cell that starts with GX marks the
+    casting (one with GX inside, such as 1.4404's "S31603 GX 3 CrNiMo", doesn't); the carbon, elements and
+    numbers are put back together from it and the en / din / uni cells."""
+    vals = [str(k.get(f) or "").strip() for f in ("en", "din", "uni", "uns", "aisi", "afnor")]
+    gx = [re.sub(r"^-\s*", "", v) for v in vals if re.match(r"^(?:-\s*)?G-?\s?X(?:\s?\d|\s|$)", v)]
+    if not gx:
+        return None
+    c = el = nums = None
+    for g in gx:
+        m = re.match(r"G-?\s?X\s?(\d{1,3})?\s?((?:[A-Z][a-z]?)*)\s?((?:\d{1,2}[\s-]?)*)$", g)
+        if m:
+            c, el = c or m[1], el or m[2]
+            nums = nums or (re.findall(r"\d{1,2}", m[3]) if m[3].strip() else None)
+    for v in vals[:3]:
+        if not v or v.startswith("-"):
+            continue
+        m = re.match(r"^(?:(\d{1,3})\s)?((?:[A-Z][a-z]?){1,6})\s(\d{1,2}(?:[\s-]\d{1,2})*)\b", v)
+        if m and not re.match(r"^G-?\s?X", v):
+            c, el = c or m[1], el or m[2]
+            nums = nums or re.findall(r"\d{1,2}", m[3])
+            continue
+        m = re.match(r"^(\d{1,2}(?:[\s-]\d{1,2})+)\b", v)       # "25-6-3 GX 2", "24 6 2 3"
+        if m:
+            nums = nums or re.split(r"[\s-]", m[1])
+    if not (c and el):
+        return None
+    if nums and len(nums) > len([e for e in re.findall(r"[A-Z][a-z]?", el) if e != "N"]):
+        nums = None                       # a split number ("17 1 3 4" for 17-13-4): keep the elements only
+    return f"GX{c}{el}{'-'.join(nums or [])}"
+
+
+def cast_code(m: Dict, family: str) -> Optional[Tuple[str, str]]:
+    """Sandvik's cast stainless and high-alloy cast steel groups, by the cast name's chemistry:
+    M1.0.C.UT austenitic castings   M1.3.C.AQ Ti / Nb-stabilized, cast   M2.0.C.AQ super-austenitic (Ni >= 20 %), cast
+    M3.1.C.AQ / M3.2.C.AQ cast duplex, C >= / < 0.05 %   P5.0.C.UT / PH cast ferritic / martensitic, non-hardened / PH
+    P3.0.C.UT high-alloy castings (alloying elements > 5 %)."""
+    if family not in STAINLESS | {"high_alloy", "iron_base_heat_resistant"}:
+        return None
+    name = cast_name(m)
+    if not name:
+        return None
+    r = decode_en(name)
+    if not r or not r.get("cast") or not r.get("cr"):
+        # no numbers to decode: the material's own family; C from the name, Ni >= 20 % if Ni comes first
+        m2 = re.match(r"G-?\s?X\s?(\d{1,3})\s?([A-Z][A-Za-z]*)", name)
+        if not m2 or family not in STAINLESS:
+            return None
+        r = {"family": family, "carbon": int(m2[1]) / 100, "ni": 25.0 if m2[2].startswith("Ni") else 0.0, "cast": True}
+    elems = set(re.findall(r"[A-Z][a-z]?", re.sub(r"^G-?\s?X\s?\d+", "", name)))
+    kind, why = r["family"], f"cast ({name})"
+    if kind == "stainless_austenitic" and family in STAINLESS:
+        if r["ni"] >= 20:
+            return "M2.0.C.AQ", why + ", super-austenitic, Ni 20 % or more"
+        if elems & {"Ti", "Nb"}:
+            return "M1.3.C.AQ", why + ", austenitic, Ti / Nb-stabilized"
+        return "M1.0.C.UT", why + ", austenitic"
+    if kind == "stainless_duplex" and family in STAINLESS:
+        return ("M3.2.C.AQ", why + ", duplex, C < 0.05 %") if r["carbon"] < 0.05 \
+            else ("M3.1.C.AQ", why + ", duplex, C 0.05 % or more")
+    if kind == "stainless_ferritic_martensitic" and family in STAINLESS | {"iron_base_heat_resistant"}:
+        if "Cu" in elems and r["ni"] >= 3:                  # GX5CrNiCu16-4, 17-4 PH castings
+            return "P5.0.C.PH", why + ", precipitation-hardening ferritic / martensitic"
+        return "P5.0.C.UT", why + ", ferritic / martensitic"
+    if kind == "high_alloy" and family in STAINLESS | {"high_alloy", "iron_base_heat_resistant"}:
+        return "P3.0.C.UT", why + ", high-alloy steel casting"
+    return None
+
+
+def cgi_code(m: Dict) -> Optional[Tuple[str, str]]:
+    """K4.1.C.UT compacted graphite iron (160 HB); K4.2.C.UT high tensile strength, pearlite > 90 % (230 HB).
+    EN-GJV-300 is mostly ferritic; GJV-400 and up are pearlitic."""
+    t = text(m)
+    rm = [int(x) for x in re.findall(r"GJV-?(\d{3})", t)] + [int(x) * 10 for x in re.findall(r"GGV-?(\d{2})\b", t)]
+    if not rm:
+        return "K4.1.C.UT", "compacted graphite iron"
+    return ("K4.2.C.UT", f"compacted graphite iron, Rm {max(rm)} MPa (pearlitic)") if max(rm) >= 400 \
+        else ("K4.1.C.UT", f"compacted graphite iron, Rm {max(rm)} MPa")
+
+
 def sandvik_code(m: Dict, family: str, groups: Dict[str, Set[str]]) -> Optional[Tuple[str, str]]:
     """(Sandvik MC code, why) for a material, or None. groups: brand -> its catalog codes (not inferred)."""
     t = text(m)
@@ -98,6 +205,10 @@ def sandvik_code(m: Dict, family: str, groups: Dict[str, Set[str]]) -> Optional[
             code, why = "N3.2.C.UT", "brass (CuZn)"
         else:
             code, why = "N3.1.U.UT", "copper or bronze, non-leaded"
+    elif not iscar and family == "cgi_iron":
+        code, why = cgi_code(m)
+    elif not iscar and cast_code(m, family):
+        code, why = cast_code(m, family)
     if code is None:
         return None
     if family not in FAMILY_OK.get(code[:2], {family}):

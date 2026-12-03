@@ -37,10 +37,12 @@ Then compute the derived layers. Re-run both after loading new cutting data or m
 ```bash
 python infer_material_codes.py   # layer 1: a brand's group for materials its own list leaves out (flagged inferred)
                                  #   (ISCAR's VDI groups vote too; a short hand table, HAND, covers common grades the votes can't place)
-                                 #   Sandvik groups its list leaves out (wrought Al, copper alloys, pure Ti, Fe superalloys, chilled iron)
-                                 #   come from sandvik_crosswalk.py: ISCAR's / Kennametal's matching group plus the alloy designation
-python derive_parent_codes.py    # Sandvik's sub-group 0 rows (M1.0.Z.AQ) for materials listed in a sub-group (304: M1.1.Z.AQ);
-                                 #   used only in tables that print no row for the material's own code
+                                 #   Sandvik groups its list leaves out (wrought Al, copper alloys, pure Ti, Fe superalloys, chilled iron,
+                                 #   compacted graphite iron, cast stainless and heat-resistant castings) come from sandvik_crosswalk.py:
+                                 #   ISCAR's / Kennametal's matching group, the alloy designation, or the cast (GX) name's chemistry
+python derive_parent_codes.py    # Sandvik's wider rows for a material's code: sub-group 0 (M1.0.Z.AQ for 304's M1.1.Z.AQ), the
+                                 #   wrought group for a cast one (M1.0.Z.AQ for M1.0.C.UT), condition not specified (S2.0.Z.NS for
+                                 #   S2.0.Z.AG), the bare group (N1.2); each used only in tables that print no row for the narrower code
 python tool_codes.py             # one searchable row per brand and tool / insert code (search_tools, search_all)
 python material_names.py         # searchable names per material (validated per standard, plus trade names) for search_materials
 python widia_material_codes.py    # WIDIA's groups linked via Kennametal's (estimates included); its VDI 3323 threading groups via ISCAR's

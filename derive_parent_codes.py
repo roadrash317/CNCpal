@@ -13,24 +13,64 @@ M1.1 rows gives 304 its M1.1 values once.
 The link takes inferred, method, confidence and accuracy from the narrower code (a catalog-listed one
 first), so the app explains an estimate the same way for both.
 
+Cast stainless works the same way, sideways: Sandvik prints its cast groups (M1.0.C.UT austenitic castings,
+M3.2.C.AQ cast duplex, P5.0.C.UT cast ferritic / martensitic ...) only in tables that also print the
+wrought group, and leaves them out of most milling and drilling tables. A material with a cast code
+gets the wrought group too (CAST_FALLBACK), with the cast code in narrower_codes, so a table's
+wrought row is used only where it prints no cast row.
+Likewise a group printed with condition not specified (S2.0.Z.NS, "heat resistant super alloys Ni
+based") stands in for the material's condition (S2.0.Z.AG), and a bare group (N1.2, in a drilling
+table that prints no process or condition) for its full code.
+
 Run after material_xref.py and infer_material_codes.py (they set the narrower codes).
 Usage: python derive_parent_codes.py [--dry-run]
 """
 import collections
 import re
 import sys
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 from cncpal_common import get_supabase, upsert_rows
 from infer_material_codes import fetch_all
 
 BRAND, SCHEME = "Sandvik Coromant", "MC"
 SUB = re.compile(r"^([A-Z]\d)\.([1-9])\.([A-Z])\.([A-Z]{2})$")   # suffixed codes (P2.5.Z.HT.1) aren't sub-groups
+FULL = re.compile(r"^([A-Z]\d)\.(\d)\.([A-Z])\.([A-Z]{2})$")
+
+
+# cast group -> wrought groups to fall back on, in order (each used only where the earlier ones aren't printed)
+CAST_FALLBACK = {
+    "M1.0.C.UT": ["M1.0.Z.AQ"], "M1.0.C.PH": ["M1.0.Z.PH"], "M1.3.C.AQ": ["M1.0.C.UT", "M1.0.Z.AQ"],
+    "M2.0.C.AQ": ["M2.0.Z.AQ"], "M3.1.C.AQ": ["M3.1.Z.AQ"], "M3.2.C.AQ": ["M3.2.Z.AQ"],
+    "P5.0.C.UT": ["P5.0.Z.AN"], "P5.0.C.HT": ["P5.0.Z.HT"], "P5.0.C.PH": ["P5.0.Z.PH"], "P3.0.C.UT": ["P3.0.Z.AN"],
+}
 
 
 def parent(code: str) -> str:
     m = SUB.match(code)
     return f"{m[1]}.0.{m[3]}.{m[4]}" if m else ""
+
+
+def wider(code: str) -> List[Tuple[str, str]]:
+    """The codes whose rows stand in for `code`'s, most specific first, each with its kind."""
+    out = []
+    p = parent(code)
+    if p:
+        out.append((p, "parent"))
+    out += [(f, "cast") for f in CAST_FALLBACK.get(code, [])]
+    for base in [code] + [p] * bool(p):
+        m = FULL.match(base)
+        if m and m[4] != "NS":
+            out.append((f"{m[1]}.{m[2]}.{m[3]}.NS", "ns"))
+    m = FULL.match(code)
+    if m:
+        out.append((f"{m[1]}.{m[2]}", "bare"))
+    return out
+
+
+WHY = {"parent": "parent class of {}", "cast": "nearest group the table prints, where it has no row for cast {}",
+       "ns": "condition not specified, where the table prints no row for {}",
+       "bare": "group without process or condition, where the table prints no row for {}"}
 
 
 def derive(links: List[Dict], printed: set) -> List[Dict]:
@@ -39,17 +79,22 @@ def derive(links: List[Dict], printed: set) -> List[Dict]:
         own[r["wnr"]][r["code"]] = r
     rows = []
     for wnr, codes in sorted(own.items()):
-        kids = collections.defaultdict(list)
+        wide = collections.defaultdict(lambda: {"from": [], "narrower": set(), "why": collections.defaultdict(set)})
         for code, r in codes.items():
-            p = parent(code)
-            if p and p in printed and p not in codes:
-                kids[p].append(r)
-        for p, rs in sorted(kids.items()):
-            rs.sort(key=lambda r: (r["inferred"], r["code"]))
+            chain = wider(code)
+            for i, (f, kind) in enumerate(chain):
+                if f in printed and f not in codes:
+                    w = wide[f]
+                    w["from"].append(r)
+                    w["narrower"].update([code] + [c for c, _ in chain[:i]])
+                    w["why"][kind].add(code)
+        for p, w in sorted(wide.items()):
+            rs = sorted(w["from"], key=lambda r: (r["inferred"], r["code"]))
             first = rs[0]                                 # a catalog-listed code first
-            narrower = sorted(r["code"] for r in rs)
+            narrower = sorted(w["narrower"] - {p})
+            source = "; ".join(WHY[k].format(", ".join(sorted(w["why"][k]))) for k in WHY if w["why"].get(k))
             rows.append({"brand": BRAND, "scheme": SCHEME, "code": p, "wnr": wnr, "note": "",
-                         "source": f"parent class of {', '.join(narrower)}", "page": None,
+                         "source": source, "page": None,
                          "inferred": first["inferred"], "method": first["method"],
                          "confidence": first["confidence"], "accuracy": first["accuracy"],
                          "evidence": {"narrower": narrower}, "narrower_codes": narrower})
@@ -64,7 +109,7 @@ def main() -> None:
     printed = {r["material_code"] for r in fetch_all(db, "cutting_data", "material_code", brand=BRAND)}
     rows = derive(links, printed)
     by_code = collections.Counter(r["code"] for r in rows)
-    print(f"{len(links)} {BRAND} {SCHEME} links -> {len(rows)} parent-class links: {dict(sorted(by_code.items()))}")
+    print(f"{len(links)} {BRAND} {SCHEME} links -> {len(rows)} parent-class / cast-fallback links: {dict(sorted(by_code.items()))}")
     print(f"  inferred: {sum(r['inferred'] for r in rows)}")
     if dry:
         return
