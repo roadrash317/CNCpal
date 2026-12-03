@@ -20,6 +20,8 @@ CUTTING_DATA_DEFAULTS = {"catalog_number": "", "tool_family": "", "operation": "
 
 # Sanity limits, mirrored by CHECK constraints in the database. Rows outside them are rejected.
 MAX_VC_M_MIN = 3500
+MAX_VC_N_M_MIN = 5000  # ISO N (aluminium, copper, non-metallics): high-speed milling reaches ~4600 m/min
+                       # (Ingersoll IN15K, 2000-15000 SFM); migration 20261214000000
 MAX_FN_MM_REV = 5      # mm/rev; mirrored by the CHECK constraints (migration 20261203000000)
 
 
@@ -80,8 +82,9 @@ def check_cutting_row(row: Dict[str, Any]) -> Optional[str]:
     fns = [row.get(c) for c in FN_COLS if row.get(c) is not None]
     if not vcs:
         return "no cutting speed"
-    if any(not (0 < v <= MAX_VC_M_MIN) for v in vcs):
-        return f"cutting speed outside 0-{MAX_VC_M_MIN} m/min: {vcs}"
+    vmax = MAX_VC_N_M_MIN if row.get("iso_group") == "N" else MAX_VC_M_MIN
+    if any(not (0 < v <= vmax) for v in vcs):
+        return f"cutting speed outside 0-{vmax} m/min: {vcs}"
     if any(not (0 < f <= MAX_FN_MM_REV) for f in fns):
         return f"feed outside 0-{MAX_FN_MM_REV} mm/rev: {fns}"
     if row.get("values_paired", True):

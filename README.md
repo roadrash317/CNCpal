@@ -21,7 +21,7 @@ Data is stored in metric. The `insert_cutting_data` view also has imperial colum
 
 Cutting data printed per tool diameter (a speed and feed for 9, 10, 11 mm) is stored as a band reaching halfway to the neighbouring printed diameters (9.5–10.5 mm), with the printed value in `modifiers.printed_diameter_mm`, so a tool between two printed sizes (a 9.7 mm drill) finds the nearest one. `upsert_rows` does this for every load; `band_diameters.py` converted the rows loaded before.
 
-The database rejects cutting speeds outside 0–3500 m/min and feeds outside 0–5 mm/rev. The loaders also reject speeds that don't fall smoothly with feed (catalog misprints such as `385-315-20`) and leave out any table they can't map to grade columns or ISO groups exactly, with a warning, rather than guess.
+The database rejects cutting speeds outside 0–3500 m/min (0–5000 m/min for ISO N, where high-speed aluminium milling is printed up to ~4600 m/min) and feeds outside 0–5 mm/rev. The loaders also reject speeds that don't fall smoothly with feed (catalog misprints such as `385-315-20`) and leave out any table they can't map to grade columns or ISO groups exactly, with a warning, rather than guess.
 
 ## Materials across brands
 Each brand groups workpiece materials its own way (Sandvik MC/CMC codes, Kennametal P0–H4 groups, Seco SMG groups, ISCAR groups 1–41 based on VDI 3323), and they don't always agree on the ISO letter (e.g. ferritic stainless is M for Sandvik and P for Kennametal). Every brand's catalog lists materials by German Werkstoffnummer (W.-Nr.), which is the common key. ISCAR's list puts some materials in two groups, one per condition (C45 annealed = 2, quenched and tempered = 3):
