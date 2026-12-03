@@ -118,8 +118,10 @@ def build_rows(materials: List[Dict]) -> Tuple[List[Dict], List[Dict]]:
 
     for m in materials:
         w = m["wnr"]
-        if re.fullmatch(r"[0-3]\.\d{4}", w):         # ADI / beta Ti are keyed by EN designation or UNS
+        if re.fullmatch(r"[0-3]\.\d{4}", w):
             add(w, w, "wnr", "w.-nr.")
+        elif w.startswith("UNS "):                     # beta Ti: the app looks a material up by its key
+            add(w, w, "key", "key")
         d = {"wnr": w}
         for std in KEYS:
             cands = _candidates(m, std)
