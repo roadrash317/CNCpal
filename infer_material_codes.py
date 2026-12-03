@@ -18,12 +18,14 @@ predict it, compare) and stored with every inferred row.
 Usage: python infer_material_codes.py [--dry-run]
 """
 import collections
+import re
 import sys
 from typing import Dict, List, Optional, Set, Tuple
 
 from cncpal_common import get_supabase, upsert_rows
 from material_family import decode
 import sandvik_crosswalk
+from family_codes import SECO_SOURCE, sandvik_family_code, seco_code, seco_family_code
 
 TARGETS = {"Sandvik Coromant": "MC", "Kennametal": "group", "Seco Tools": "SMG"}
 # brands whose catalog groups are evidence (votes) but aren't inferred themselves: ISCAR's VDI 3323
@@ -179,6 +181,11 @@ class Inference:
         return {k: v[0] / v[1] for k, v in hits.items() if v[1] >= 5}
 
 
+def _parent(code: str) -> str:
+    m = re.match(r"^([A-Z]\d)\.[1-9]\.([A-Z])\.([A-Z]{2})$", code)
+    return f"{m[1]}.0.{m[2]}.{m[3]}" if m else ""
+
+
 def main() -> None:
     dry = "--dry-run" in sys.argv
     db = get_supabase()
@@ -245,8 +252,46 @@ def main() -> None:
         hand[(brand, w)] = {"brand": brand, "scheme": scheme, "code": code, "wnr": w, "note": why, "source": HAND_SOURCE,
                             "page": None, "inferred": True, "method": "crosswalk", "confidence": "medium",
                             "accuracy": None, "evidence": {"basis": why}}
+    # Seco's groups its own list leaves empty (K2 CGI, K5 ADI, S1 Fe-based, S2 Co-based, S13 beta Ti)
+    sx = {}
+    for m in materials:
+        w = m["wnr"]
+        if ("Seco Tools", w) in listed:
+            continue
+        p = seco_code(m, family[w], codes.get(w, {}))
+        if p:
+            sx[("Seco Tools", w)] = {
+                "brand": "Seco Tools", "scheme": "SMG", "code": p[0], "wnr": w, "note": p[1], "source": SECO_SOURCE,
+                "page": None, "inferred": True, "method": "crosswalk", "confidence": "medium", "accuracy": None,
+                "evidence": {"basis": p[1]}}
+    rows = [r for r in rows if (r["brand"], r["wnr"]) not in sx] + list(sx.values())
+    print(f"Seco group crosswalk: {len(sx)} codes {dict(collections.Counter(r['code'] for r in sx.values()))}")
     rows = [r for r in rows if (r["brand"], r["wnr"]) not in hand] + list(hand.values())
     print(f"hand table: {len(hand)} codes")
+    # materials still without a Sandvik / Seco code: the group the brand's definition names for the family
+    # and carbon content (family_codes.py), with its accuracy on the materials the brand lists
+    dec = {m["wnr"]: decode(m) for m in materials}
+    have = {(r["brand"], r["wnr"]) for r in rows} | listed
+    for brand, scheme, rule in (("Sandvik Coromant", "MC", sandvik_family_code), ("Seco Tools", "SMG", seco_family_code)):
+        hit = n = 0
+        for m in materials:
+            own = codes.get(m["wnr"], {}).get(brand)
+            p = rule(m, dec[m["wnr"]]) if own else None
+            if p:
+                n += 1
+                hit += any(p[0] == c or _parent(c) == p[0] for c in own)   # Sandvik: M1.0 holds M1.1
+        acc = round(hit / n, 3) if n else None
+        added = collections.Counter()
+        for m in materials:
+            w = m["wnr"]
+            p = None if (brand, w) in have else rule(m, dec[w])
+            if p:
+                added[p[0]] += 1
+                rows.append({"brand": brand, "scheme": scheme, "code": p[0], "wnr": w, "note": p[1],
+                             "source": "family rule (brand group definitions)", "page": None, "inferred": True,
+                             "method": "family", "confidence": "medium", "accuracy": acc,
+                             "evidence": {"basis": p[1], "family": dec[w]["family"]}})
+        print(f"{brand} family rule: {hit} of {n} listed materials right; {sum(added.values())} codes {dict(added)}")
     print(f"{len(rows)} inferred codes; families: {dict(collections.Counter(family.values()).most_common(6))} ...")
     if dry:
         return
