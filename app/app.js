@@ -499,7 +499,7 @@
       h("tbody", {}, rows.map((r) => {
         const paired = r.vc_mid_m_min != null && r.fn_mid != null && r.vc_min_m_min != null;
         const range = r.vc_min_m_min != null && r.vc_max_m_min != null
-          ? (paired ? `${vc(r.vc_min_m_min)} · ${vc(r.vc_mid_m_min)} · ${vc(r.vc_max_m_min)}` : `${vc(r.vc_min_m_min)} – ${vc(r.vc_max_m_min)}`) : "—";
+          ? (paired ? `${vc(r.vc_min_m_min)} · ${vc(r.vc_mid_m_min)} · ${vc(r.vc_max_m_min)}` : `${vc(r.vc_min_m_min)} – ${vc(r.vc_max_m_min)}`) : r.vc_max_m_min != null ? `≤ ${vc(r.vc_max_m_min)}` : "—";
         const dia = r.dc_min_mm != null ? ` · Ø ${len(r.dc_min_mm)}${r.dc_max_mm != null && r.dc_max_mm !== r.dc_min_mm ? "–" + len(r.dc_max_mm) : ""} ${lenUnit()}` : "";
         return h("tr", { class: r.code_inferred ? "estimate" : null },
           h("th", { scope: "row", style: "font-weight:400" }, h("div", { class: "small muted", text: brandShort(r.brand) }), h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade })),
@@ -507,7 +507,8 @@
           h("td", {}, h("div", { class: "mono small", text: r.brand_material_code }), r.code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null,
             h("div", { class: "small muted", text: (r.brand_material || "").slice(0, 60) })),
           h("td", {}, h("div", { text: r.tool_family || APPS[r.application] }), h("div", { class: "small muted", text: (r.operation || "") + dia }),
-            milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null),
+            milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null,
+            r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null),
           h("td", { class: "num big", text: r.vc_typical_m_min != null ? String(vc(r.vc_typical_m_min)) : "—" }),
           h("td", { class: "mono nowrap", text: range }),
           feedCell(r, R_REC),
@@ -611,14 +612,15 @@
       h("tbody", {}, rows.map((r) => {
         const paired = r.vc_at_fn_mid_m_min != null && r.fn_mid_mm_rev != null && r.vc_at_fn_min_m_min != null;
         const range = r.vc_at_fn_min_m_min != null && r.vc_at_fn_max_m_min != null
-          ? (paired ? `${vc(r.vc_at_fn_min_m_min)} · ${vc(r.vc_at_fn_mid_m_min)} · ${vc(r.vc_at_fn_max_m_min)}` : `${vc(r.vc_at_fn_min_m_min)} – ${vc(r.vc_at_fn_max_m_min)}`) : "—";
+          ? (paired ? `${vc(r.vc_at_fn_min_m_min)} · ${vc(r.vc_at_fn_mid_m_min)} · ${vc(r.vc_at_fn_max_m_min)}` : `${vc(r.vc_at_fn_min_m_min)} – ${vc(r.vc_at_fn_max_m_min)}`) : r.vc_at_fn_max_m_min != null ? `≤ ${vc(r.vc_at_fn_max_m_min)}` : "—";
         const band = r.printed_diameter_mm != null ? `printed for Ø ${len(r.printed_diameter_mm)} ${lenUnit()}`
           : (r.dc_min_mm != null ? `Ø ${len(r.dc_min_mm)}${r.dc_max_mm != null && r.dc_max_mm !== r.dc_min_mm ? "–" + len(r.dc_max_mm) : ""} ${lenUnit()}` : "");
         return h("tr", { class: r.code_inferred ? "estimate" : null },
           h("th", { scope: "row" }, h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade }), r.recommendation === "recommended" ? h("div", { class: "first", text: "first choice" }) : null),
           h("td", {}, h("div", { class: "mono small", text: r.material_code }), h("div", { class: "small muted", text: [(r.material || "").slice(0, 50), r.hardness].filter(Boolean).join(" · ") })),
           h("td", {}, h("div", { text: r.tool_family }), h("div", { class: "small muted", text: [r.operation, band].filter(Boolean).join(" · ") }),
-            milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null),
+            milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null,
+            r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null),
           h("td", { class: "num big", text: r.vc_start_m_min != null ? String(vc(r.vc_start_m_min)) : "—" }),
           h("td", { class: "mono nowrap", text: range }),
           feedCell(r, R_TOOL));

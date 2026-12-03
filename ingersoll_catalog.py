@@ -224,7 +224,7 @@ def parse_group_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                             "dc_max_mm": round(d1 * 25.4, 3) if d1 else None,
                             "fn_min_mm_rev": round(f0 * 25.4, 4) if f0 else None, "fn_mid_mm_rev": None,
                             "fn_max_mm_rev": round(f1 * 25.4, 4) if f1 else None,
-                            "vc_at_fn_min_m_min": round(lo * SFM_TO_M, 1), "vc_at_fn_mid_m_min": None,
+                            "vc_at_fn_min_m_min": round(lo * SFM_TO_M, 1) if lo else None, "vc_at_fn_mid_m_min": None,
                             "vc_at_fn_max_m_min": round(hi * SFM_TO_M, 1),
                             "modifiers": {"printed_inch": {"sfm": [lo, hi], "ipr": [f0, f1] if fc else None,
                                                            "diameter_in": [d0, d1]},
@@ -253,6 +253,8 @@ def parse_group_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
 CLASSES = [
     # (key, pattern on "block label + material text", VDI 3323 groups (ISCAR numbering) or W.-Nr.)
     # first match wins, so the narrower classes come first
+    ("Stainless steel, any", r"^Stainless Steel / -$", {"groups": ["12", "13", "14"]}),   # printed "-": the whole class
+    ("Steel, any", r"^Steel / -$", {"groups": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]}),
     ("Aluminum", r"Alumin|6061|7075", {"groups": ["21", "22"]}),
     ("Gray cast iron", r"Gr[ae]y", {"groups": ["15", "16"]}),
     ("Nodular cast iron", r"Nodular|Ductile", {"groups": ["17", "18"]}),
@@ -270,7 +272,7 @@ CLASSES = [
     ("Alloyed steel", r"Alloyed|Low Alloy|4140", {"groups": ["6", "7", "8"]}),
 ]
 ISO_OF_CLASS = {"Aluminum": "N", "Gray cast iron": "K", "Nodular cast iron": "K", "Stainless steel, 300 series": "M",
-                "Stainless steel, free machining": "M", "Hardened steel": "H",
+                "Stainless steel, free machining": "M", "Stainless steel, any": "M", "Hardened steel": "H",
                 "Nickel alloys": "S", "Titanium 6Al-4V": "S"}
 NAMED_GRADE_RE = re.compile(r"^(?:IN|DT|SH)[A-Z0-9/]*\d[A-Z0-9/]*$")
 INSERT_TYPE_RE = re.compile(r"^SH[A-Z]{2}\d{2}$")
@@ -369,11 +371,6 @@ def parse_named_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                 types = sorted(types, key=_cx)
                 for g in grades:
                     g["insert"] = ""
-                feed_types = {w[4].strip(",") for w in band if re.fullmatch(r"SHL[A-Z],?", w[4])}
-                if len(feed_types) > 1:
-                    warnings.append(f"{where}: table '{series[:30]}' has a feed column per insert type "
-                                    f"({', '.join(sorted(feed_types))}) and side/end grade groups; skipped")
-                    continue
                 if len(types) > 1:
                     vl = _vrules(page, (x_feed or x_sfm) + 15, hy, bottom)
                     cols = [(a[0], b[0], b[1]) for a, b in zip(vl, vl[1:])]       # (x0, x1, right rule width)
@@ -439,26 +436,47 @@ def parse_named_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                     cy = (w[1] + w[3]) / 2
                     if not (hy < cy < bottom):
                         continue
-                    if x_mat <= w[0] < (x_hb or x_sfm) - 22:
+                    # a word printed across the column edge (e.g. "13-8") belongs to the material name
+                    if (x_mat <= w[0] or w[2] > x_mat + 0.5) and w[0] < (x_hb or x_sfm) - 22 and w[0] > s[0] - 15:
                         mat.setdefault(cell_of(mb, cy), []).append(w)
                 rows_here = []
                 for c, ws in sorted(mat.items()):
                     t = " ".join(w[4] for w in sorted(ws, key=lambda w: (round(w[1]), w[0])))
                     cy = sum((w[1] + w[3]) / 2 for w in ws) / len(ws)
-                    rows_here.append((c, cy, t))
+                    lines = collections.defaultdict(list)
+                    for w in ws:
+                        lines[round((w[1] + w[3]) / 2)].append(w)
+                    rows_here.append((c, cy, t, [(y, " ".join(w[4] for w in sorted(lw, key=lambda w: w[0])))
+                                                 for y, lw in sorted(lines.items())]))
                 # block labels (Cast Iron, Steel, Stainless Steel, ...) left of the material column
                 bb = cells_at(block_x)
                 for w in words:
                     cy = (w[1] + w[3]) / 2
-                    if hy < cy < bottom and w[2] < x_mat and w[0] > s[0] - 15:
+                    if hy < cy < bottom and w[2] <= x_mat + 0.5 and w[0] > s[0] - 15:
                         b = cell_of(bb, cy)
                         blk[b] = (blk.get(b, "") + " " + w[4]).strip()
                 hb_b, hb_v = column(x_hb, r"[\d\-]+|Up|to", 22) if x_hb else ([], {})
-                sfm_b, sfm_v = column(x_sfm, r"\d+[-–]\d+|\d+\+?|[-–+]", 22)
+                sfm_b, sfm_v = column(x_sfm, r"\d+[-–]\d+|\d+\+?|[-–+]|Up|to", 22)
+                by_line: Dict[int, List] = collections.defaultdict(list)
+                for w in words:
+                    cy = (w[1] + w[3]) / 2
+                    if hy < cy < bottom and abs(_cx(w) - x_sfm) < 22 and re.fullmatch(r"\d+[-–]\d+|\d+\+?|[-–+]|Up|to", w[4]):
+                        by_line[round(cy)].append(w)
+                sfm_lines = [(y, " ".join(w[4] for w in sorted(ws, key=lambda w: w[0])))
+                             for y, ws in sorted(by_line.items())]
+                sfm_lines = [(y, t) for y, t in sfm_lines if re.search(r"\d", t)]
                 # feed columns: one, or one per insert type (e.g. "RPLT, RPLH (RPLP)" | "RPLW (RPLB)" ...)
                 x_rank = min(g["x"] for g in grades) - 4
-                fx = sorted(_cx(w) for w in words if hy < (w[1] + w[3]) / 2 < bottom and x_sfm + 15 < _cx(w) < x_rank
-                            and re.fullmatch(r"\.\d+[-–]?(\.\d+)?", w[4]))
+                # a range printed in pieces (".002 - .004") is one value: join pieces less than 6 pt apart
+                pieces = sorted((w for w in words if hy < (w[1] + w[3]) / 2 < bottom and x_sfm + 15 < _cx(w) < x_rank
+                                 and re.fullmatch(r"\.\d+[-–]?(\.\d+)?|[-–]", w[4])), key=lambda w: (round(w[1]), w[0]))
+                spans: List[List[float]] = []
+                for w in pieces:
+                    if spans and round(w[1]) == spans[-1][2] and w[0] - spans[-1][1] < 6:
+                        spans[-1][1] = w[2]
+                    else:
+                        spans.append([w[0], w[2], round(w[1])])
+                fx = sorted((a + b) / 2 for a, b, _ in spans if b - a > 8)
                 feed_x: List[float] = []
                 for x in fx:
                     if feed_x and x - feed_x[-1][-1] < 15:
@@ -470,41 +488,63 @@ def parse_named_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                 if doc_x:                                  # depth-of-cut columns are not feeds
                     feed_x = [x for x in feed_x if x < min(doc_x) - 15] or feed_x[:1]
                 feeds = []
+                used = set()
                 for x in feed_x:
                     label = ""
                     if len(feed_x) > 1:
-                        label = " ".join(w[4] for w in sorted((w for w in words if top < w[1] < hy and abs(_cx(w) - x) < 20
-                                                               and w[4] not in ("Feed", "per", "Insert")),
+                        # header words inside this feed column's drawn borders (else: nearest feed column)
+                        edges = [e for e, _ in _vrules(page, x_sfm + 10, hy + 2, hy + 30) if e < x_rank + 4]
+                        lft = max((e for e in edges if e < x), default=None)
+                        rgt = min((e for e in edges if e > x), default=None)
+                        if lft is not None and rgt is not None:
+                            if (lft, rgt) in used:          # a second centre inside the same bordered column
+                                continue
+                            used.add((lft, rgt))
+
+                        def mine(w, x=x, lft=lft, rgt=rgt):
+                            if lft is not None and rgt is not None:
+                                return lft < _cx(w) < rgt
+                            return (min(feed_x) - 30 < _cx(w) < max(feed_x) + 30
+                                    and min(feed_x, key=lambda f: abs(f - _cx(w))) == x)
+                        label = " ".join(w[4] for w in sorted((w for w in words if top < w[1] < hy and mine(w)
+                                                               and w[4] not in ("Feed", "per", "Insert", "by", "Width")),
                                                               key=lambda w: (round(w[1]), w[0])))
-                    label = re.sub(r"^by Width\s*", "", label)
+                    label = label.strip(" ,").replace(", (", " (")
                     if re.fullmatch(r"\.\d+", label):
                         label = f"width {label} in"
                     feeds.append((label, *column(x, r"\.\d+[-–]\.?\d+|\.\d+|[-–]", 24)))
                 rank_cols = [(g, *column(g["x"], r"\d\*?|X", 6)) for g in grades]
                 seen = set()
-                for c, cy0, mtext in rows_here:
+                for c, cy0, mtext0, lines in rows_here:
                     block = blk.get(cell_of(bb, cy0), "")
-                    key = classify(block, mtext)
-                    if not key:
-                        warnings.append(f"{where}: '{block} / {mtext}' not a known material class; skipped")
-                        continue
-                    # a material cell can hold several SFM sub-rows (e.g. Nodular 300-650 | 1500+)
+                    # a material cell can hold several SFM sub-rows (e.g. Nodular 300-650 | 1500+), ruled or not:
+                    # one per printed SFM line inside the cell; none inside = a merged SFM cell, read by position
                     lo_y, hi_y = mb[c], (mb[c + 1] if c + 1 < len(mb) else bottom)
-                    subs = [(sfm_b[i] + (sfm_b[i + 1] if i + 1 < len(sfm_b) else bottom)) / 2
-                            for i in sorted(sfm_v) if lo_y - 1 <= sfm_b[i] < hi_y - 1]
-                    subs = [y for y in subs if lo_y < y < hi_y] or [cy0]
-                    for cy in subs:
-                        sfm = sfm_v.get(cell_of(sfm_b, cy), "")
-                        m = re.match(r"(\d+)(?:\s*[-–]\s*(\d+)|\s*\+)", sfm)
+                    subs = [(y, t) for y, t in sfm_lines if lo_y < y < hi_y] or [(cy0, None)]
+                    # one text line per SFM sub-row with no rule between them ("Gray" / "Nodular"): split the name
+                    split = len(subs) > 1 and len(lines) == len(subs)
+                    for cy, sfm_text in subs:
+                        mtext = min(lines, key=lambda ln: abs(ln[0] - cy))[1] if split else mtext0
+                        key = classify(block, mtext)
+                        if not key:
+                            warnings.append(f"{where}: '{block} / {mtext}' not a known material class; skipped")
+                            continue
+                        sfm = sfm_text or sfm_v.get(cell_of(sfm_b, cy), "")
+                        up = re.fullmatch(r"Up to (\d+)", sfm)            # "Up to 300": a ceiling only
+                        m = re.match(r"(\d+)(?:\s*[-–]\s*(\d+)|\s*\+)", sfm) or up
                         if not m:
                             warnings.append(f"{where}: {series[:20]} {key}: SFM {sfm!r}; skipped")
                             continue
-                        lo = float(m.group(1))
-                        hi = float(m.group(2)) if m.group(2) else lo        # "1800+": a minimum
+                        if up:
+                            lo, hi = None, float(up.group(1))
+                        else:
+                            lo = float(m.group(1))
+                            hi = float(m.group(2)) if m.group(2) else lo    # "1800+": a minimum
                         hb = hb_v.get(cell_of(hb_b, cy), "") if x_hb else ""
                         hb = re.sub(r"(^|\s)-(\s|$)", " ", hb).strip()
                         hb = " ".join(dict.fromkeys(hb.split()))                  # "150-250 150-250": one value
                         hb = re.sub(r"^(Up\s+)?to\s+|^Up\s+", "≤ ", hb)
+                        hb = re.sub(r"^(\d+) to (\d+)$", r"\1-\2", hb)
                         hb = "" if not re.search(r"\d", hb) else hb
                         ranks = [(g, rv.get(cell_of(rb, cy))) for g, rb, rv in rank_cols]
                         for flabel, feed_b, feed_v in feeds:
@@ -535,15 +575,18 @@ def parse_named_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                                         "dc_min_mm": None, "dc_max_mm": None,
                                         "fn_min_mm_rev": round(f0 * 25.4, 4) if f0 else None, "fn_mid_mm_rev": None,
                                         "fn_max_mm_rev": round(f1 * 25.4, 4) if f1 else None,
-                                        "vc_at_fn_min_m_min": round(lo * SFM_TO_M, 1), "vc_at_fn_mid_m_min": None,
+                                        "vc_at_fn_min_m_min": round(lo * SFM_TO_M, 1) if lo else None, "vc_at_fn_mid_m_min": None,
                                         "vc_at_fn_max_m_min": round(hi * SFM_TO_M, 1),
-                                        "modifiers": {"printed_inch": {"sfm": [lo, hi] if m.group(2) else f"{lo:.0f}+",
+                                        "modifiers": {"printed_inch": {"sfm": f"up to {hi:.0f}" if up else [lo, hi] if m.group(2) else f"{lo:.0f}+",
                                                                        "feed_per_insert_in": [f0, f1]},
                                                       "grade_rank": rank, "first_choice": rank[0] in "1X",
                                                       "series": series,
                                                       "rank_note": "1 = first choice; 1* = preferred for higher SFM; "
                                                                    "X = the grade for it"}
-                                                     | ({"insert": op} if op else {}),
+                                                     | ({"insert": op} if op else {})
+                                                     | ({"catalog_note": f"The catalog prints an unusually wide speed window "
+                                                                         f"({lo:.0f}-{hi:.0f} SFM); check before use"}
+                                                        if lo and hi > 10 * lo else {}),
                                         "source": source, "page": page.number + 1,
                                     })
     return rows, warnings
