@@ -435,17 +435,23 @@
       const appBrands = ov.filter((r) => r.application === app);
       const total = appBrands.reduce((t, r) => t + r.rows_n, 0);
       const MAX = 50000;                  // the function's own cap; its order is total, so pages don't overlap
-      const ask = async (b) => {          // pages of 1000 until a short page
-        let out = [];
-        for (let off = 0; off < MAX; off += 1000) {
-          const page = await api("material_recommendations", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: b, p_include_inferred: est, max_rows: MAX }, off);
+      // pages of 1000: the pages the overview's count calls for are asked at once, then more one by one
+      // until a short page (the count can be off: the diameter and estimate filters, a reload in between)
+      const ask = async (b, expect) => {
+        const get = (off) => api("material_recommendations", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: b, p_include_inferred: est, max_rows: MAX }, off);
+        const n = Math.max(1, Math.min(Math.ceil(expect / 1000), MAX / 1000));
+        const pages = await Promise.all(Array.from({ length: n }, (_, i) => get(i * 1000)));
+        let out = pages.flat();
+        for (let off = n * 1000; pages[pages.length - 1].length === 1000 && off < MAX; off += 1000) {
+          const page = await get(off);
           out = out.concat(page);
-          if (page.length < 1000) break;
+          pages.push(page);
         }
         return out;
       };
-      const rows = brand || total <= 1000 ? await ask(brand || null)
-        : (await Promise.all(appBrands.map((r) => ask(r.brand)))).flat();
+      const count = (b) => appBrands.filter((r) => r.brand === b).reduce((t, r) => t + r.rows_n, 0);
+      const rows = brand || total <= 1000 ? await ask(brand || null, brand ? count(brand) : total)
+        : (await Promise.all([...new Set(appBrands.map((r) => r.brand))].map((b) => ask(b, count(b))))).flat();
       if (!alive()) return;
       if (!m) { view.replaceChildren(h("div", { class: "error", text: `No material ${wnr}.` })); return; }
       rememberMaterial(m);
