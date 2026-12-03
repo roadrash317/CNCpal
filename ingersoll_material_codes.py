@@ -7,7 +7,7 @@ group takes the materials ISCAR lists for it: material_codes (brand Ingersoll, s
 inferred = true, method 'cross-brand', confidence 'high'; brand_material_groups named from ISCAR's.
 
 The milling guidelines name material classes instead ("Steel / Low Carbon 1018-8620", "Stainless Steel /
-400 Series 15-5 PH" ...): ingersoll_catalog.CLASSES. Each class is stored as a further code in the same
+400 Series 15-5 PH" ...): ingersoll_catalog.CLASSES (and CS_CLASSES, ICTC_CLASSES for the solid carbide tables). Each class is stored as a further code in the same
 scheme ('group', code = the class name, e.g. 'Low carbon steel'), linked to the materials of the VDI groups
 it covers (or to named W.-Nr.), method 'crosswalk', confidence 'medium'.
 
@@ -18,7 +18,7 @@ import sys
 
 from cncpal_common import get_supabase, upsert_rows
 from infer_material_codes import fetch_all
-from ingersoll_catalog import CLASSES, CS_CLASSES
+from ingersoll_catalog import CLASSES, CS_CLASSES, ICTC_CLASSES
 
 BRAND = "Ingersoll"
 SOURCE = "VDI 3323 groups (ISCAR's group list; Ingersoll numbers them the same)"
@@ -30,9 +30,9 @@ BASIS = ("Ingersoll's 'Material Number' is the VDI 3323 group, numbered 1-41 as 
 
 
 def all_classes():
-    """the milling classes, then the solid carbide (Chip Surfer) ones; a name in both maps the same"""
+    """the milling classes, then the solid carbide ones (Chip Surfer, ICTC PrimoLine); a name in two maps the same"""
     out, keys = [], set()
-    for c in CLASSES + CS_CLASSES:
+    for c in CLASSES + CS_CLASSES + ICTC_CLASSES:
         if c[0] not in keys:
             keys.add(c[0])
             out.append(c)
