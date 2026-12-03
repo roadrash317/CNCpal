@@ -16,6 +16,8 @@ Rows: one per material group x diameter band, speeds and feeds as independent ra
 metric (SFM / 3.28084, in x 25.4). grade = the insert grade where printed, else the tool series
 ("Q / QA / QF"); tool_family = the table's title.
 """
+import collections
+import itertools
 import re
 from typing import Dict, List, Optional, Tuple
 
@@ -222,7 +224,7 @@ def parse_group_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                             "dc_max_mm": round(d1 * 25.4, 3) if d1 else None,
                             "fn_min_mm_rev": round(f0 * 25.4, 4) if f0 else None, "fn_mid_mm_rev": None,
                             "fn_max_mm_rev": round(f1 * 25.4, 4) if f1 else None,
-                            "vc_at_fn_min_m_min": round(lo * SFM_TO_M, 1), "vc_at_fn_mid_m_min": None,
+                            "vc_at_fn_min_m_min": round(lo * SFM_TO_M, 1) if lo else None, "vc_at_fn_mid_m_min": None,
                             "vc_at_fn_max_m_min": round(hi * SFM_TO_M, 1),
                             "modifiers": {"printed_inch": {"sfm": [lo, hi], "ipr": [f0, f1] if fc else None,
                                                            "diameter_in": [d0, d1]},
@@ -232,4 +234,359 @@ def parse_group_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                                             if grade_col else {}),
                             "source": source, "page": page.number + 1,
                         })
+    return rows, warnings
+
+
+# ---------------------------------------------------------------------------
+# Milling operating guidelines by named material (Gold-Rush catalog, end / face / contour mills, slotters)
+# ---------------------------------------------------------------------------
+# One table per cutter series list:
+#
+#     Series 12J1R, 12J1X, ...                                   Grades (rotated names)
+#     Material                    | Brinell Hardness | SFM | Feed per Insert | 1 2 3 ... | Coolant
+#     Steel  Alloyed Steel 4140, 4340 | 150-300      | 300-700 | .004-.010 | 3 . 1 1* 2 | No
+#
+# The materials are a fixed set of classes (aluminium, gray / nodular iron, low / high carbon, alloyed
+# and tool steel, 300 / 400 / 13-8 PH stainless, nickel alloys, Ti-6Al-4V); a value printed once for
+# several rows (merged cells) is resolved by the table's drawn cell borders, column by column. Grade
+# ranks (1 = first choice, 1* = preferred at higher SFM) say which insert grades suit each material.
+CLASSES = [
+    # (key, pattern on "block label + material text", VDI 3323 groups (ISCAR numbering) or W.-Nr.)
+    # first match wins, so the narrower classes come first
+    ("Stainless steel, any", r"^Stainless Steel / -$", {"groups": ["12", "13", "14"]}),   # printed "-": the whole class
+    ("Steel, any", r"^Steel / -$", {"groups": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]}),
+    ("Aluminum", r"Alumin|6061|7075", {"groups": ["21", "22"]}),
+    ("Gray cast iron", r"Gr[ae]y", {"groups": ["15", "16"]}),
+    ("Nodular cast iron", r"Nodular|Ductile", {"groups": ["17", "18"]}),
+    ("Hardened steel", r"Hardened Steel\s*(?:/\s*)?ALL|^Hardened", {"groups": ["38", "39"]}),
+    ("Stainless steel, 13-8 PH", r"13-8", {"wnrs": ["1.4534"]}),
+    ("Stainless steel, free machining", r"Free Machining|\b303\b.*\b416\b", {"wnrs": ["1.4305", "1.4005"]}),
+    ("Stainless steel, 300 series", r"300 Series|\b304\b|\b316\b", {"groups": ["14"]}),
+    ("Stainless steel, 400 series / PH", r"400 Series|15-5|17-4|\b410\b|\b420\b", {"groups": ["12", "13"]}),
+    ("Nickel alloys", r"Nickel|Inconel|Hastelloy", {"groups": ["33", "34", "35"]}),
+    ("Titanium 6Al-4V", r"Titan|6AL-4V", {"groups": ["37"]}),
+    ("Low carbon steel", r"Low Carbon|Mild|1018", {"groups": ["1", "2"]}),
+    ("High carbon steel", r"High Carbon|F-6180|52100", {"groups": ["4", "5"]}),
+    ("Cast steel", r"Cast Steel", {"groups": ["6", "7"]}),
+    ("Tool steel", r"Tool Steel|Med Alloy|High Alloy|A-6|D-2|P-?20|A7", {"groups": ["10"]}),
+    ("Alloyed steel", r"Alloyed|Low Alloy|4140", {"groups": ["6", "7", "8"]}),
+]
+ISO_OF_CLASS = {"Aluminum": "N", "Gray cast iron": "K", "Nodular cast iron": "K", "Stainless steel, 300 series": "M",
+                "Stainless steel, free machining": "M", "Stainless steel, any": "M", "Hardened steel": "H",
+                "Nickel alloys": "S", "Titanium 6Al-4V": "S"}
+NAMED_GRADE_RE = re.compile(r"^(?:IN|DT|SH)[A-Z0-9/]*\d[A-Z0-9/]*$")
+INSERT_TYPE_RE = re.compile(r"^SH[A-Z]{2}\d{2}$")
+
+
+def classify(block: str, text: str) -> Optional[str]:
+    both = f"{block} / {text}"
+    for key, pat, _ in CLASSES:
+        if re.search(pat, both, re.I):
+            return key
+    return None
+
+
+def _vrules(page: pymupdf.Page, x_min: float, y0: float, y1: float) -> List[Tuple[float, float]]:
+    """vertical rules right of x_min that cross the band y0-y1: [(x, line width)] sorted by x"""
+    out: Dict[float, float] = {}
+    for dr in page.get_drawings():
+        for it in dr["items"]:
+            if it[0] == "l" and abs(it[1].x - it[2].x) < 0.6 and abs(it[1].y - it[2].y) > 20:
+                x, lo, hi, wd = it[1].x, min(it[1].y, it[2].y), max(it[1].y, it[2].y), dr.get("width") or 0
+            elif it[0] == "re" and it[1].width < 2 and it[1].height > 20:
+                x, lo, hi, wd = (it[1].x0 + it[1].x1) / 2, it[1].y0, it[1].y1, it[1].width
+            else:
+                continue
+            if x > x_min and lo < y1 and hi > y0:
+                k = round(x, 0)
+                out[k] = max(out.get(k, 0), wd)
+    return sorted(out.items())
+
+
+def _rules(page: pymupdf.Page) -> List[Tuple[float, float, float]]:
+    segs = []
+    for dr in page.get_drawings():
+        for it in dr["items"]:
+            if it[0] == "l":
+                p0, p1 = it[1], it[2]
+                if abs(p0.y - p1.y) < 0.6 and abs(p0.x - p1.x) > 3:
+                    segs.append((min(p0.x, p1.x), max(p0.x, p1.x), (p0.y + p1.y) / 2))
+            elif it[0] == "re":
+                r = it[1]
+                if r.height < 1.2 and r.width > 3:
+                    segs.append((r.x0, r.x1, (r.y0 + r.y1) / 2))
+                elif r.width > 100:                        # a row band's box: its top and bottom edges
+                    segs += [(r.x0, r.x1, r.y0), (r.x0, r.x1, r.y1)]
+    return segs
+
+
+def parse_named_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
+    rows: List[Dict] = []
+    warnings: List[str] = []
+    kind = "Ingersoll"
+    with pymupdf.open(path) as doc:
+        for page in doc:
+            text = page.get_text()
+            if "Brinell" not in text or "SFM" not in text or "Series" not in text:
+                continue
+            where = f"page {page.number + 1}"
+            words = page.get_text("words")
+            segs = _rules(page)
+            # the guideline kind is printed on the left-hand page only: carry it to the facing page
+            title = re.search(r"([A-Z][A-Z ,&/-]+?)\s+OPERATING GUIDELINES", text)
+            if title:
+                kind = "Ingersoll " + title.group(1).strip().capitalize()
+            starts = sorted((w for w in words if w[4] == "Series" and w[0] < 110), key=lambda w: w[1])
+            heads = sorted((w for w in words if w[4] == "Material" and w[0] < 200), key=lambda w: w[1])
+            for k, s in enumerate(starts):
+                head = next((h for h in heads if h[1] > s[1]), None)
+                if not head:
+                    continue
+                top, hy = s[1], head[3]
+                bottom = starts[k + 1][1] - 30 if k + 1 < len(starts) else page.rect.height
+                foot = [w[1] for w in words if hy < w[1] < bottom and (w[4] in ("The", "Note:") or w[4].startswith("*")) and w[0] < 200]
+                bottom = min(foot + [bottom])
+
+                def hx(name):
+                    c = [w for w in words if w[4] == name and top < w[1] < hy + 2]
+                    return _cx(c[0]) if c else None
+                x_hb, x_sfm, x_feed, x_cool = hx("Hardness"), hx("SFM"), hx("Insert"), hx("Coolant")
+                if x_sfm is None:
+                    warnings.append(f"{where}: table '{s[4]}' at y={top:.0f} has no SFM column; skipped")
+                    continue
+                band = [w for w in words if top - 40 < w[1] < hy + 1]
+                series = " ".join(w[4] for w in sorted((w for w in band if s[0] <= w[0] < (x_feed or 400) + 20
+                                                        and w[1] < hy - 22 and w[4] not in ("Series", "Brinell", "Feed", "per")),
+                                                       key=lambda w: (round(w[1]), w[0]))).strip(" ,")
+                series = re.sub(r"\s+(Insert|GUIDELINES:?)$", "", series).strip(" ,")
+                # grade names are printed rotated (~45°): project each to the header's bottom edge
+                grades = []
+                for w in band:
+                    if NAMED_GRADE_RE.match(w[4]) and not INSERT_TYPE_RE.match(w[4]) and (w[3] - w[1]) > (w[2] - w[0]) * 0.5:
+                        grades.append({"name": w[4], "x": w[0] - (hy - w[3]) + 4, "top": w[2]})
+                grades.sort(key=lambda g: g["x"])
+                types = [w for w in band if INSERT_TYPE_RE.match(w[4]) or re.fullmatch(r"(Side|End)\W?", w[4])]
+                # insert-type groups (SHLT11 | SHLT09): the grade columns are split by a thicker rule or a
+                # narrow spacer column; the groups take the labels in order
+                types = sorted(types, key=_cx)
+                for g in grades:
+                    g["insert"] = ""
+                if len(types) > 1:
+                    vl = _vrules(page, (x_feed or x_sfm) + 15, hy, bottom)
+                    cols = [(a[0], b[0], b[1]) for a, b in zip(vl, vl[1:])]       # (x0, x1, right rule width)
+                    widths = sorted(c[1] - c[0] for c in cols)
+                    med = widths[len(widths) // 2] if widths else 0
+                    real = [c for c in cols if c[1] - c[0] > 0.9 * med]
+                    groups, cur = [], 0
+                    for c in cols:
+                        if c in real:
+                            cur += 1
+                        if c[2] > 0.75 or (c not in real and cur):           # separator after this column
+                            groups.append(cur)
+                            cur = 0
+                    if cur:
+                        groups.append(cur)
+                    groups = [n for n in groups if n]
+                    if len(real) != len(grades) or len(groups) != len(types):
+                        warnings.append(f"{where}: table '{series[:30]}': {len(grades)} grades, {len(real)} columns, "
+                                        f"{len(groups)} groups for {len(types)} labels "
+                                        f"({', '.join(t[4] for t in types)}); skipped")
+                        continue
+                    i = 0
+                    for n, t in zip(groups, types):
+                        for g in grades[i:i + n]:
+                            g["insert"] = re.sub(r"\W+$", "", t[4])
+                        i += n
+                if not grades:
+                    warnings.append(f"{where}: table '{series[:30]}' has no grade names; skipped")
+                    continue
+
+                def cells_at(x):
+                    ys = sorted({round(y, 1) for x0, x1, y in segs if x0 - 0.5 <= x <= x1 + 0.5 and hy < y < bottom + 4})
+                    return [hy + 1] + [y for y in ys if y > hy + 3]
+
+                def cell_of(bounds, y):
+                    i = 0
+                    while i + 1 < len(bounds) and bounds[i + 1] <= y:
+                        i += 1
+                    return i
+
+                def column(x, pat, width=18):
+                    """value per cell of the column at x: {cell index: text}"""
+                    bounds = cells_at(x)
+                    out: Dict[int, str] = {}
+                    for w in sorted(words, key=lambda w: (w[1], w[0])):
+                        cy = (w[1] + w[3]) / 2
+                        if hy < cy < bottom and abs(_cx(w) - x) < width and re.fullmatch(pat, w[4]):
+                            c = cell_of(bounds, cy)
+                            out[c] = (out.get(c, "") + " " + w[4]).strip()
+                    return bounds, out
+
+                # material rows: the cells of the material text column
+                # the material names are left-aligned: their common left edge splits them from the block labels
+                mx = min(w[0] for w in words if w[4] == "Material" and top < w[1] < hy + 2)
+                lefts = collections.Counter(round(w[0]) for w in words
+                                            if hy < (w[1] + w[3]) / 2 < bottom and mx - 25 < w[0] < mx + 40)
+                x_mat = max(lefts.items(), key=lambda kv: (kv[1], -kv[0]))[0] - 2 if lefts else mx + 8
+                mb = cells_at(x_mat + 25)
+                mat: Dict[int, List] = {}
+                blk: Dict[int, str] = {}
+                block_x = x_mat - 18
+                for w in words:
+                    cy = (w[1] + w[3]) / 2
+                    if not (hy < cy < bottom):
+                        continue
+                    # a word printed across the column edge (e.g. "13-8") belongs to the material name
+                    if (x_mat <= w[0] or w[2] > x_mat + 0.5) and w[0] < (x_hb or x_sfm) - 22 and w[0] > s[0] - 15:
+                        mat.setdefault(cell_of(mb, cy), []).append(w)
+                rows_here = []
+                for c, ws in sorted(mat.items()):
+                    t = " ".join(w[4] for w in sorted(ws, key=lambda w: (round(w[1]), w[0])))
+                    cy = sum((w[1] + w[3]) / 2 for w in ws) / len(ws)
+                    lines = collections.defaultdict(list)
+                    for w in ws:
+                        lines[round((w[1] + w[3]) / 2)].append(w)
+                    rows_here.append((c, cy, t, [(y, " ".join(w[4] for w in sorted(lw, key=lambda w: w[0])))
+                                                 for y, lw in sorted(lines.items())]))
+                # block labels (Cast Iron, Steel, Stainless Steel, ...) left of the material column
+                bb = cells_at(block_x)
+                for w in words:
+                    cy = (w[1] + w[3]) / 2
+                    if hy < cy < bottom and w[2] <= x_mat + 0.5 and w[0] > s[0] - 15:
+                        b = cell_of(bb, cy)
+                        blk[b] = (blk.get(b, "") + " " + w[4]).strip()
+                hb_b, hb_v = column(x_hb, r"[\d\-]+|Up|to", 22) if x_hb else ([], {})
+                sfm_b, sfm_v = column(x_sfm, r"\d+[-–]\d+|\d+\+?|[-–+]|Up|to", 22)
+                by_line: Dict[int, List] = collections.defaultdict(list)
+                for w in words:
+                    cy = (w[1] + w[3]) / 2
+                    if hy < cy < bottom and abs(_cx(w) - x_sfm) < 22 and re.fullmatch(r"\d+[-–]\d+|\d+\+?|[-–+]|Up|to", w[4]):
+                        by_line[round(cy)].append(w)
+                sfm_lines = [(y, " ".join(w[4] for w in sorted(ws, key=lambda w: w[0])))
+                             for y, ws in sorted(by_line.items())]
+                sfm_lines = [(y, t) for y, t in sfm_lines if re.search(r"\d", t)]
+                # feed columns: one, or one per insert type (e.g. "RPLT, RPLH (RPLP)" | "RPLW (RPLB)" ...)
+                x_rank = min(g["x"] for g in grades) - 4
+                # a range printed in pieces (".002 - .004") is one value: join pieces less than 6 pt apart
+                pieces = sorted((w for w in words if hy < (w[1] + w[3]) / 2 < bottom and x_sfm + 15 < _cx(w) < x_rank
+                                 and re.fullmatch(r"\.\d+[-–]?(\.\d+)?|[-–]", w[4])), key=lambda w: (round(w[1]), w[0]))
+                spans: List[List[float]] = []
+                for w in pieces:
+                    if spans and round(w[1]) == spans[-1][2] and w[0] - spans[-1][1] < 6:
+                        spans[-1][1] = w[2]
+                    else:
+                        spans.append([w[0], w[2], round(w[1])])
+                fx = sorted((a + b) / 2 for a, b, _ in spans if b - a > 8)
+                feed_x: List[float] = []
+                for x in fx:
+                    if feed_x and x - feed_x[-1][-1] < 15:
+                        feed_x[-1].append(x)
+                    else:
+                        feed_x.append([x])
+                feed_x = [sum(c) / len(c) for c in feed_x] or ([x_feed] if x_feed else [])
+                doc_x = [w[0] for w in words if top < w[1] < hy and w[4] in ("DOC", "Depth")]
+                if doc_x:                                  # depth-of-cut columns are not feeds
+                    feed_x = [x for x in feed_x if x < min(doc_x) - 15] or feed_x[:1]
+                feeds = []
+                used = set()
+                for x in feed_x:
+                    label = ""
+                    if len(feed_x) > 1:
+                        # header words inside this feed column's drawn borders (else: nearest feed column)
+                        edges = [e for e, _ in _vrules(page, x_sfm + 10, hy + 2, hy + 30) if e < x_rank + 4]
+                        lft = max((e for e in edges if e < x), default=None)
+                        rgt = min((e for e in edges if e > x), default=None)
+                        if lft is not None and rgt is not None:
+                            if (lft, rgt) in used:          # a second centre inside the same bordered column
+                                continue
+                            used.add((lft, rgt))
+
+                        def mine(w, x=x, lft=lft, rgt=rgt):
+                            if lft is not None and rgt is not None:
+                                return lft < _cx(w) < rgt
+                            return (min(feed_x) - 30 < _cx(w) < max(feed_x) + 30
+                                    and min(feed_x, key=lambda f: abs(f - _cx(w))) == x)
+                        label = " ".join(w[4] for w in sorted((w for w in words if top < w[1] < hy and mine(w)
+                                                               and w[4] not in ("Feed", "per", "Insert", "by", "Width")),
+                                                              key=lambda w: (round(w[1]), w[0])))
+                    label = label.strip(" ,").replace(", (", " (")
+                    if re.fullmatch(r"\.\d+", label):
+                        label = f"width {label} in"
+                    feeds.append((label, *column(x, r"\.\d+[-–]\.?\d+|\.\d+|[-–]", 24)))
+                rank_cols = [(g, *column(g["x"], r"\d\*?|X", 6)) for g in grades]
+                seen = set()
+                for c, cy0, mtext0, lines in rows_here:
+                    block = blk.get(cell_of(bb, cy0), "")
+                    # a material cell can hold several SFM sub-rows (e.g. Nodular 300-650 | 1500+), ruled or not:
+                    # one per printed SFM line inside the cell; none inside = a merged SFM cell, read by position
+                    lo_y, hi_y = mb[c], (mb[c + 1] if c + 1 < len(mb) else bottom)
+                    subs = [(y, t) for y, t in sfm_lines if lo_y < y < hi_y] or [(cy0, None)]
+                    # one text line per SFM sub-row with no rule between them ("Gray" / "Nodular"): split the name
+                    split = len(subs) > 1 and len(lines) == len(subs)
+                    for cy, sfm_text in subs:
+                        mtext = min(lines, key=lambda ln: abs(ln[0] - cy))[1] if split else mtext0
+                        key = classify(block, mtext)
+                        if not key:
+                            warnings.append(f"{where}: '{block} / {mtext}' not a known material class; skipped")
+                            continue
+                        sfm = sfm_text or sfm_v.get(cell_of(sfm_b, cy), "")
+                        up = re.fullmatch(r"Up to (\d+)", sfm)            # "Up to 300": a ceiling only
+                        m = re.match(r"(\d+)(?:\s*[-–]\s*(\d+)|\s*\+)", sfm) or up
+                        if not m:
+                            warnings.append(f"{where}: {series[:20]} {key}: SFM {sfm!r}; skipped")
+                            continue
+                        if up:
+                            lo, hi = None, float(up.group(1))
+                        else:
+                            lo = float(m.group(1))
+                            hi = float(m.group(2)) if m.group(2) else lo    # "1800+": a minimum
+                        hb = hb_v.get(cell_of(hb_b, cy), "") if x_hb else ""
+                        hb = re.sub(r"(^|\s)-(\s|$)", " ", hb).strip()
+                        hb = " ".join(dict.fromkeys(hb.split()))                  # "150-250 150-250": one value
+                        hb = re.sub(r"^(Up\s+)?to\s+|^Up\s+", "≤ ", hb)
+                        hb = re.sub(r"^(\d+) to (\d+)$", r"\1-\2", hb)
+                        hb = "" if not re.search(r"\d", hb) else hb
+                        ranks = [(g, rv.get(cell_of(rb, cy))) for g, rb, rv in rank_cols]
+                        for flabel, feed_b, feed_v in feeds:
+                            feed = feed_v.get(cell_of(feed_b, cy), "")
+                            fm = re.match(r"(\.\d+)\s*[-–]\s*\.?(\d+)", feed)
+                            if len(feeds) > 1 and not fm:
+                                continue                                    # "-": that insert type isn't for it
+                            f0 = float(fm.group(1)) if fm else None
+                            f1 = float("." + fm.group(2).lstrip(".")) if fm else None
+                            for g, rank in ranks:
+                                if not rank:
+                                    continue
+                                op = ", ".join(x for x in (g["insert"], flabel) if x)
+                                for grade in g["name"].split("/"):
+                                    k = (grade, op, key, hb)
+                                    if k in seen:
+                                        warnings.append(f"{where}: {series[:20]} {key} {grade} {op}: second "
+                                                        f"{sfm} SFM row kept out (same key)")
+                                        continue
+                                    seen.add(k)
+                                    rows.append({
+                                        "brand": BRAND, "grade": grade, "catalog_number": "",
+                                        "tool_family": f"{kind}: series {series}", "operation": op,
+                                        "iso_group": ISO_OF_CLASS.get(key, "P"), "material_code": key, "cmc_no": "",
+                                        "material": f"{block} {mtext}".strip(), "hardness_hb": None,
+                                        "hardness": f"{hb} HB" if hb else "",
+                                        "application": "MILLING", "feed_type": "fz", "values_paired": False,
+                                        "dc_min_mm": None, "dc_max_mm": None,
+                                        "fn_min_mm_rev": round(f0 * 25.4, 4) if f0 else None, "fn_mid_mm_rev": None,
+                                        "fn_max_mm_rev": round(f1 * 25.4, 4) if f1 else None,
+                                        "vc_at_fn_min_m_min": round(lo * SFM_TO_M, 1) if lo else None, "vc_at_fn_mid_m_min": None,
+                                        "vc_at_fn_max_m_min": round(hi * SFM_TO_M, 1),
+                                        "modifiers": {"printed_inch": {"sfm": f"up to {hi:.0f}" if up else [lo, hi] if m.group(2) else f"{lo:.0f}+",
+                                                                       "feed_per_insert_in": [f0, f1]},
+                                                      "grade_rank": rank, "first_choice": rank[0] in "1X",
+                                                      "series": series,
+                                                      "rank_note": "1 = first choice; 1* = preferred for higher SFM; "
+                                                                   "X = the grade for it"}
+                                                     | ({"insert": op} if op else {})
+                                                     | ({"catalog_note": f"The catalog prints an unusually wide speed window "
+                                                                         f"({lo:.0f}-{hi:.0f} SFM); check before use"}
+                                                        if lo and hi > 10 * lo else {}),
+                                        "source": source, "page": page.number + 1,
+                                    })
     return rows, warnings
