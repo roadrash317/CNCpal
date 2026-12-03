@@ -933,32 +933,31 @@ ICTC_CLASSES = [
     ("Stainless steel, PH (15-5, 17-4)", r"15-5|17-4", {"wnrs": ["1.4545", "1.4542"]}),
     ("Stainless steel, duplex (2205, 329)", r"Duplex|2205", {"wnrs": ["1.4462", "1.4460"]}),
 ]
-ICTC_CHIP_THIN = "chip thinning is included in the fz above, especially when Ae ≤ .25xD"
+ICTC_CHIP_THIN = "the printed fz already allows for chip thinning (mainly at Ae ≤ .25xD)"
 ICTC_PAGES = {
     # page: (header text that must be on the page, grade, family, [(operation, engagement modifiers)])
     16: ("Ae > 0.4xD", "IN05S", "Ingersoll PrimoLine for aluminum, roughing (P3N2R)", [
         ("slotting (Ap 1xD)", {"ap_x_dc": 1.0, "ae_x_dc": 1.0}),
-        ("slotting (Ap 1.5-2xD)", {"ap_x_dc": 2.0, "ae_x_dc": 1.0,
-                                   "catalog_note": "Ap ≤ 1.5xD for tools .375\" DC or less"}),
+        ("slotting (Ap 1.5-2xD)", {"ap_x_dc": 2.0, "ae_x_dc": 1.0}),      # Ap ≤ 1.5xD up to .375": see add()
         ("shoulder milling (Ae ≤ 0.4xD)", {"ap_x_dc": 2.0, "ae_x_dc": 0.4, "catalog_note": ICTC_CHIP_THIN}),
-        ("shoulder milling (Ae > 0.4xD)", {"ap_x_dc": 2.0, "catalog_note": "Ae > 0.4xD; " + ICTC_CHIP_THIN}),
+        ("shoulder milling (Ae > 0.4xD)", {"ap_x_dc": 2.0, "ae_x_dc": 0.5, "ae_note": "Ae > 0.4xD (stored as 0.5xD)"}),
     ]),
     28: ("Ae ≤ 0.02xD", "IN05S", "Ingersoll PrimoLine for aluminum, finishing (P3N1F, P3N2F)", [
         ("finish shoulder milling", {"ap_x_dc": 7.0, "ae_x_dc": 0.02, "catalog_note": ICTC_CHIP_THIN}),
     ]),
     40: ("Ap = 1xD~1.5xD", "IN2205", "Ingersoll PrimoSS-V for stainless steel (P4M1V, P4M2V)", [
-        ("slotting", {"ap_x_dc": 1.5, "ae_x_dc": 1.0, "ap_note": "Ap 1xD-1.5xD"}),
+        ("slotting", {"ap_x_dc": 1.25, "ae_x_dc": 1.0, "ap_note": "Ap 1xD-1.5xD (stored as the middle)"}),
     ]),
     41: ("Ae = .3xD~.4xD", "IN2205", "Ingersoll PrimoSS-V for stainless steel (P4M1V, P4M2V)", [
-        ("shoulder milling", {"ap_x_dc": 1.5, "ae_x_dc": 0.4, "ae_note": "Ae .3xD-.4xD"}),
+        ("shoulder milling", {"ap_x_dc": 1.5, "ae_x_dc": 0.35, "ae_note": "Ae .3xD-.4xD (stored as the middle)"}),
     ]),
     42: ("Ae = .05xD~.15xD", "IN2205", "Ingersoll PrimoSS-V for stainless steel (P4M1V, P4M2V)", [
-        ("HEM / finish milling", {"ap_x_dc": 2.0, "ae_x_dc": 0.15, "ae_note": "Ae .05xD-.15xD",
+        ("HEM / finish milling", {"ap_x_dc": 2.0, "ae_x_dc": 0.1, "ae_note": "Ae .05xD-.15xD (stored as the middle)",
                                   "catalog_note": "as Ap increases to 2xD and for finishing use the low fz; "
                                                   "when Ae < .10xD use the high speed"}),
     ]),
     60: ("Ae = .05xD~.15xD", "IN2205", "Ingersoll PrimoSS-H for stainless steel (P5M1H, P6M1H, P5M2H, P6M2H)", [
-        ("HEM / trochoidal milling", {"ap_x_dc": 2.0, "ae_x_dc": 0.15, "ae_note": "Ae .05xD-.15xD",
+        ("HEM / trochoidal milling", {"ap_x_dc": 2.0, "ae_x_dc": 0.1, "ae_note": "Ae .05xD-.15xD (stored as the middle)",
                                       "catalog_note": "as Ap increases to 4xD use the low fz; "
                                                       "when Ae < .10xD use the high speed"}),
     ]),
@@ -983,10 +982,17 @@ def parse_ictc(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                 continue
             words = page.get_text("words")
             series = family.split("(")[-1].rstrip(")")
+            max_dc = 1.0 if n == 16 else .75       # standard sizes on the series pages: P3N2R to 1.00", others .750"
 
             def add(key, label, dc, vc, fz, op, mods):
+                mods = dict(mods)
+                if n == 16 and op == "slotting (Ap 1.5-2xD)" and dc <= .375:
+                    mods |= {"ap_x_dc": 1.5, "catalog_note": "Ap ≤ 1.5xD for tools .375\" DC or less"}
+                if dc > max_dc:
+                    note = f'{dc:.2f}" is not a standard size of this series (catalog sizes up to .750"; custom tools on request)'
+                    mods["catalog_note"] = note + ("; " + mods["catalog_note"] if "catalog_note" in mods else "")
                 r = _cs_row(key, grade, family, op, (dc, dc), vc, fz,
-                            dict(mods) | {"series": series, "grade_note": "grade from the series page"},
+                            mods | {"series": series, "grade_note": "grade from the series page"},
                             source, n, label)
                 r["iso_group"] = "N" if key == "Aluminum" else "M"
                 rows.append(r)
