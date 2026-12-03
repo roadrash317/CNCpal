@@ -120,7 +120,7 @@ def build_rows(materials: List[Dict]) -> Tuple[List[Dict], List[Dict]]:
         w = m["wnr"]
         if re.fullmatch(r"[0-3]\.\d{4}", w):
             add(w, w, "wnr", "w.-nr.")
-        elif w.startswith("UNS "):                     # beta Ti: the app looks a material up by its key
+        elif w.startswith(("UNS ", "NM-")):                     # beta Ti: the app looks a material up by its key
             add(w, w, "key", "key")
         d = {"wnr": w}
         for std in KEYS:
@@ -132,6 +132,10 @@ def build_rows(materials: List[Dict]) -> Tuple[List[Dict], List[Dict]]:
             for c, src in cands:
                 add(w, c, std, src)
         display.append(d)
+        std = (m.get("names") or {}).get("standard") or {}
+        for part in [std.get("alloy") or ""] + str(std.get("trade") or "").split(";"):
+            if part.strip():                       # non-metals and A390: their own names and trade names
+                add(w, part.strip(), "trade name", "standard")
         for src, dd in (m.get("names") or {}).items():
             if src == "kennametal":
                 continue          # mis-split cells; only standard-valid names above

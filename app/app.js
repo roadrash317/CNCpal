@@ -65,22 +65,33 @@
         "group descriptions and related grades. Treat these numbers as a starting point.";
     return `${b}'s catalog doesn't list ${mname} by name; CNCpal placed it in one of the brand's groups from the other brands' groups. Treat these numbers as a starting point.`;
   };
-  // Hardened condition (?hrc=55): steels and cast irons can be shown hardened. Each brand's speeds then come from
-  // its hardened group for that hardness (material_links in the database); Seco's groups are by kind of steel.
-  const HARDENABLE = new Set(["unalloyed", "free_cutting", "low_alloy", "high_alloy", "cast_steel",
-    "stainless_ferritic_martensitic", "gray_iron", "nodular_iron", "malleable_iron", "cgi_iron"]);
-  const HRC_STEPS = [45, 50, 55, 60, 65];
-  const hrcOf = (q) => { const v = +(q && q.get("hrc")); return HRC_STEPS.includes(v) ? v : null; };
+  // Condition (?hrc=…): steels can be shown quenched and tempered (30, 35 HRC) or hardened (45-65 HRC), cast irons
+  // hardened, titanium aged (?hrc=38 stands for "aged"). Each brand's speeds then come from its group for that
+  // condition (material_links in the database); Seco's groups are by kind of steel.
+  const STEELS = new Set(["unalloyed", "free_cutting", "low_alloy", "high_alloy", "cast_steel", "stainless_ferritic_martensitic"]);
+  const IRONS = new Set(["gray_iron", "nodular_iron", "malleable_iron", "cgi_iron"]);
+  const AGED = 38;
+  const stepsFor = (fam) => STEELS.has(fam) ? [30, 35, 45, 50, 55, 60, 65] : IRONS.has(fam) ? [45, 50, 55, 60, 65]
+    : fam === "titanium" ? [AGED] : [];
+  const HARDENABLE = { has: (fam) => stepsFor(fam).length > 0 };
+  const ALL_STEPS = [30, 35, AGED, 45, 50, 55, 60, 65];
+  const hrcOf = (q) => { const v = +(q && q.get("hrc")); return ALL_STEPS.includes(v) ? v : null; };
+  const condLabel = (hrc) => hrc === AGED ? "aged" : `${hrc} HRC`;
+  const condTitle = (hrc) => hrc ? `, ${condLabel(hrc)}` : "";
   const withHrc = (url, hrc) => hrc ? url + (url.includes("?") ? "&" : "?") + "hrc=" + hrc : url;
   function conditionBar(m, hrc, pick) {
     if (!m || !HARDENABLE.has(m.family)) return null;
     return h("div", { class: "field" }, h("span", { class: "label", id: "condl", text: "Condition" }),
       h("div", { class: "chips", role: "group", "aria-labelledby": "condl" },
-        [null, ...HRC_STEPS].map((v) => h("button", { type: "button", class: "chip", "aria-pressed": String(hrc === v),
-          text: v ? `${v} HRC` : "As supplied", onclick: () => pick(v) }))));
+        [null, ...stepsFor(m.family)].map((v) => h("button", { type: "button", class: "chip", "aria-pressed": String(hrc === v),
+          text: v === AGED ? "Aged (STA)" : v ? `${v} HRC` : "As supplied", onclick: () => pick(v) }))));
   }
-  const hardNote = (hrc) => hrc ? h("p", { class: "small muted", style: "margin:0;max-width:880px",
-    text: `Hardened to ${hrc} HRC: each brand's speeds come from its group for hardened material at that hardness (Seco: its group for this kind of steel). Brands print hardened speeds mostly for CBN, ceramic and hard-milling grades, so fewer tools appear.` }) : null;
+  const hardNote = (hrc) => !hrc ? null : h("p", { class: "small muted", style: "margin:0;max-width:880px",
+    text: hrc === AGED
+      ? "Aged (solution treated and aged): each brand's speeds come from its group for aged titanium where it prints one (Sandvik, ISCAR, WIDIA, Ingersoll); other brands' titanium groups cover both conditions."
+      : hrc < 40
+      ? `Quenched and tempered to about ${hrc} HRC: each brand's speeds come from its group for hardened-and-tempered steel at that hardness (Seco: its group for this kind of steel, which runs to Rm 1200 MPa).`
+      : `Hardened to ${hrc} HRC: each brand's speeds come from its group for hardened material at that hardness (Seco: its group for this kind of steel). Brands print hardened speeds mostly for CBN, ceramic and hard-milling grades, so fewer tools appear.` });
   const STD_LABEL = { aisi: "AISI / SAE", en: "EN / DIN", wnr: "W.-Nr.", uns: "UNS", jis: "JIS" };
   const vc = (m) => m == null ? null : (settings.inch ? Math.round(m * 3.28084) : Math.round(m));
   const vcUnit = () => settings.inch ? "SFM" : "m/min";
@@ -100,7 +111,7 @@
   function family(f) {
     return (f || "").replace(/_/g, " ").replace("stainless ferritic martensitic", "ferritic / martensitic stainless");
   }
-  // materials without a W.-Nr. (ADI, beta titanium) are keyed by their EN designation or UNS number
+  // materials without a W.-Nr. are keyed by their EN designation (ADI), UNS number (beta Ti, A390) or NM- name (non-metals)
   const wnrOf = (m) => (/^[0-3]\.\d{4}$/.test(m.wnr || "") ? m.wnr : "");
   function matName(m) {
     const by = { aisi: m.aisi_sae, en: m.din_en, wnr: wnrOf(m), uns: m.uns, jis: m.jis };
@@ -428,7 +439,7 @@
           ? "Dashed bars are estimates: Seco doesn't list this material hardened, so CNCpal uses Seco's hardened group for this kind of steel. Treat them as a starting point."
           : "Dashed bars are estimates: that brand's catalog doesn't list this material, so CNCpal placed it in one of the brand's groups from the other brands' groups. Treat them as a starting point." }) : null,
         apps.length ? h("div", { class: "grid-apps" }, apps.map((a) => appCard(wnr, a, byApp[a], scale, hrc)))
-          : h("p", { class: "card empty", text: hrc ? `No brand prints speeds for hardened material at ${hrc} HRC.` : "No brand prints cutting data for this material yet." }));
+          : h("p", { class: "card empty", text: hrc ? `No brand prints speeds for this material ${hrc === AGED ? "aged" : `at ${hrc} HRC`}.` : "No brand prints cutting data for this material yet." }));
     } catch (err) { showError(view, err); }
   }
   function appCard(wnr, app, rows, scale, hrc) {
@@ -512,7 +523,7 @@
         h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/", text: "Search" }), h("span", { "aria-hidden": "true", text: "/" }),
           h("a", { href: withHrc("#/m/" + encodeURIComponent(wnr), hrc), text: mname }), h("span", { "aria-hidden": "true", text: "/" }),
           h("span", { style: "color:var(--ink);font-weight:600", text: "Best picks" })),
-        h("div", {}, h("h1", { style: "font-size:clamp(26px,4vw,34px)", text: (code ? `${code.toUpperCase()} inserts for ${mname}` : `Best picks for ${mname}`) + (hrc ? `, ${hrc} HRC` : "") }),
+        h("div", {}, h("h1", { style: "font-size:clamp(26px,4vw,34px)", text: (code ? `${code.toUpperCase()} inserts for ${mname}` : `Best picks for ${mname}`) + condTitle(hrc) }),
           h("p", { class: "muted", style: "margin:6px 0 0;max-width:880px", text: "Within each brand, the brand's own catalog pick comes first (the grade its insert list recommends for this material group, or its table's first choice), then the fastest grade." })),
         filters, hardNote(hrc)];
 
@@ -648,7 +659,7 @@
           h("a", { href: withHrc("#/m/" + encodeURIComponent(wnr), hrc), text: matName(m).name }), h("span", { "aria-hidden": "true", text: "/" }),
           h("span", { style: "color:var(--ink);font-weight:600", text: APPS[app] })),
         h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px" },
-          h("div", {}, h("h1", { style: "font-size:clamp(26px,4vw,34px)", text: `${APPS[app]} in ${matName(m).name}` + (hrc ? `, ${hrc} HRC` : "") }),
+          h("div", {}, h("h1", { style: "font-size:clamp(26px,4vw,34px)", text: `${APPS[app]} in ${matName(m).name}` + condTitle(hrc) }),
             h("p", { class: "muted", style: "margin:6px 0 0", text: "Catalog starting values, best grade fit first within each brand." })),
           h("span", { class: "mono muted", text: list.length > shown.length ? `first ${shown.length} of ${nf(list.length)} rows` : `${nf(list.length)} rows` })),
         h("section", { class: "card filters", "aria-label": "Filters" },
@@ -665,7 +676,7 @@
         app === "GENERAL TURNING" ? turningDepthNote() : null,
         rows.length ? h("div", { class: "card tablebox" }, speedsTable(shown, milling))
           : h("p", { class: "card empty", text: dia != null ? "No rows for this diameter. Clear the diameter to see every row."
-            : hrc ? `No ${APPS[app] ? APPS[app].toLowerCase() : ""} speeds for hardened material at ${hrc} HRC. Choose another hardness or operation.` : "No rows for this filter." }),
+            : hrc ? `No ${APPS[app] ? APPS[app].toLowerCase() : ""} speeds for this material ${hrc === AGED ? "aged" : `at ${hrc} HRC`}. Choose another condition or operation.` : "No rows for this filter." }),
         h("p", { class: "small muted", style: "margin:0;max-width:880px", text: "Where a catalog pairs each speed with a feed, the range reads speed at light · start · heavy feed. Where it gives only a speed window, the start is the middle of the window. Grade fit: the grade's speed relative to the brand's fastest grade for this material group (100% = fastest). Tables printed per tool diameter apply to the nearest printed size." }));
     } catch (err) { showError(view, err); }
   }
@@ -779,12 +790,12 @@
           h("label", { for: "mat", class: "label", text: `Material: ${mname} (W.-Nr. ${wnr}) — change it` }), matInput, matList,
           conditionBar(m, hrc, (v) => { const n = new URLSearchParams(q); if (v) n.set("hrc", String(v)); else n.delete("hrc"); go(["t", brand, code], n); })),
         h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px" },
-          h("h2", { text: `Speeds and feeds in ${mname}` + (hrc ? `, ${hrc} HRC` : "") }), h("span", { class: "mono muted", text: `${rowsShown.length} rows` })),
+          h("h2", { text: `Speeds and feeds in ${mname}` + condTitle(hrc) }), h("span", { class: "mono muted", text: `${rowsShown.length} rows` })),
         milling ? engagementPanel(target, setEng) : null,
         est ? h("p", { class: "note-est", text: estNote(t.brand, mname, wnr, sp) }) : null,
         sp.length ? h("div", { class: "card tablebox" }, toolTable(rowsShown, milling))
           : h("p", { class: "card empty", text: hrc
-            ? `No catalog speeds for this tool in ${mname} hardened to ${hrc} HRC: brands print hardened speeds mostly for CBN, ceramic and hard-milling grades.`
+            ? (hrc >= 40 ? `No catalog speeds for this tool in ${mname} hardened to ${hrc} HRC: brands print hardened speeds mostly for CBN, ceramic and hard-milling grades.` : `No catalog speeds for this tool in ${mname}, ${condLabel(hrc)}.`)
             : `No catalog speeds for this tool in ${mname}: the brand prints none for this tool family and material, or the tool isn't sold in a grade for it.` }));
     } catch (err) { showError(view, err); }
   }

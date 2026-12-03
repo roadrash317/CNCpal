@@ -12,6 +12,14 @@ Sources: EN 1564:2011 (five ausferritic grades by tensile strength and elongatio
 UNS R56410 Ti-10V-2Fe-3Al, R58153 Ti-15V-3Cr-3Sn-3Al (AMS 4914), R58640 Ti-3Al-8V-6Cr-4Zr-4Mo (Beta C,
 ASTM grade 19), R58210 Ti-15Mo-3Nb-3Al-0.2Si (Beta 21S, ASTM grade 21).
 
+Non-metals (plastics, fibre composites, graphite, hard rubber): every brand prints rows for them (Kennametal
+N5 / N6, Seco TS1 / TP1, ISCAR / WIDIA / Ingersoll VDI 29 / 30, Ingersoll "Plastics", Hertel "Nonmetallic
+Materials", Sandvik O7.0.S.UT graphite) and no brand's material list names one. They are keyed "NM-" + the
+ISO 1043 abbreviation (NM-PA6, NM-POM) or a short name (NM-CFRP, NM-GRAPHITE). High-silicon cast aluminium
+(A390, Si 16-18 %) is added for ISCAR / WIDIA / Ingersoll 25 and Seco N3, keyed by UNS number.
+Their groups come from each brand's printed group description (GROUPS below), written by
+infer_material_codes.py as estimates (method 'crosswalk', source STANDARD_SOURCE).
+
 Run before infer_material_codes.py and material_names.py.
 Usage: python add_materials.py [--dry-run]
 """
@@ -27,12 +35,89 @@ BETA_TI = [("R56410", "Ti-10V-2Fe-3Al", "Ti-10-2-3"), ("R58153", "Ti-15V-3Cr-3Sn
            ("R58640", "Ti-3Al-8V-6Cr-4Zr-4Mo", "Beta C"), ("R58210", "Ti-15Mo-3Nb-3Al-0.2Si", "Beta 21S")]
 
 
+# key, name, kind, trade names
+NONMETALS = [
+    ("NM-PA6", "Polyamide PA6 (nylon 6)", "thermoplastic", ["Nylon 6", "Nylon"]),
+    ("NM-PA66", "Polyamide PA66 (nylon 6/6)", "thermoplastic", ["Nylon 66", "Nylon 6/6", "Zytel"]),
+    ("NM-POM", "Polyoxymethylene POM (acetal)", "thermoplastic", ["Acetal", "Delrin", "Hostaform"]),
+    ("NM-PC", "Polycarbonate PC", "thermoplastic", ["Polycarbonate", "Lexan", "Makrolon"]),
+    ("NM-PMMA", "Polymethyl methacrylate PMMA (acrylic)", "thermoplastic", ["Acrylic", "Plexiglas", "Perspex"]),
+    ("NM-PEEK", "Polyether ether ketone PEEK", "thermoplastic", ["PEEK"]),
+    ("NM-PEI", "Polyetherimide PEI", "thermoplastic", ["Ultem"]),
+    ("NM-PTFE", "Polytetrafluoroethylene PTFE", "thermoplastic", ["Teflon", "PTFE"]),
+    ("NM-PE-UHMW", "Ultra-high-molecular-weight polyethylene PE-UHMW", "thermoplastic", ["UHMW", "UHMWPE"]),
+    ("NM-PE-HD", "High-density polyethylene PE-HD", "thermoplastic", ["HDPE"]),
+    ("NM-PP", "Polypropylene PP", "thermoplastic", ["Polypropylene"]),
+    ("NM-PVC", "Polyvinyl chloride PVC", "thermoplastic", ["PVC"]),
+    ("NM-ABS", "Acrylonitrile butadiene styrene ABS", "thermoplastic", ["ABS"]),
+    ("NM-PET", "Polyethylene terephthalate PET", "thermoplastic", ["PET", "Ertalyte"]),
+    ("NM-PF", "Phenolic resin PF (Bakelite)", "thermoset", ["Bakelite", "Phenolic"]),
+    ("NM-PF-CP", "Phenolic laminate, paper or cotton (Micarta, Garolite CE / LE)", "thermoset",
+     ["Micarta", "Garolite", "Paxolin", "Tufnol"]),
+    ("NM-EP-GF", "Glass-epoxy laminate (G-10 / FR-4)", "fibre_composite", ["G10", "G-10", "FR4", "FR-4"]),
+    ("NM-GFRP", "Glass-fibre reinforced plastic GFRP", "fibre_composite", ["Fiberglass", "Fibreglass", "GRP"]),
+    ("NM-CFRP", "Carbon-fibre reinforced plastic CFRP", "carbon_composite", ["Carbon fiber", "Carbon fibre", "CFRP"]),
+    ("NM-GRAPHITE", "Graphite (electrode / EDM grade)", "graphite", ["Graphite", "EDM graphite"]),
+    ("NM-EBONITE", "Hard rubber (ebonite)", "hard_rubber", ["Ebonite", "Hard rubber", "Vulcanite"]),
+]
+HIGH_SI_AL = [("A13900", "A390.0", "AlSi17Cu4Mg", "hypereutectic cast aluminium, Si 16-18 %"),
+              ("A03900", "390.0", "AlSi17Cu4Mg", "hypereutectic cast aluminium (die casting), Si 16-18 %")]
+
+# brand groups by kind of material, from each brand's printed group description
+_VDI = lambda code: [("ISCAR", "group", code), ("Widia", "group", code), ("Ingersoll", "group", code)]
+_ALL_NM = [("Hertel", "group", "Nonmetallic Materials")]
+GROUPS = {
+    "thermoplastic": [("Kennametal", "group", "N5"), ("Widia", "group", "N5"), ("Seco Tools", "SMG", "TP1"),
+                      ("Ingersoll", "group", "Plastics")] + _ALL_NM,
+    "thermoset": [("Kennametal", "group", "N5"), ("Widia", "group", "N5"), ("Seco Tools", "SMG", "TS1"),
+                  ("Ingersoll", "group", "Plastics")] + _VDI("29") + _ALL_NM,
+    "fibre_composite": [("Kennametal", "group", "N5"), ("Widia", "group", "N5"), ("Seco Tools", "SMG", "TS1")]
+                       + _VDI("29") + _ALL_NM,
+    "carbon_composite": [("Kennametal", "group", "N6"), ("Widia", "group", "N6")] + _VDI("29") + _ALL_NM,
+    "graphite": [("Kennametal", "group", "N6"), ("Widia", "group", "N6"), ("Sandvik Coromant", "MC", "O7.0.S.UT")]
+                + _ALL_NM,
+    "hard_rubber": [("Kennametal", "group", "N5"), ("Widia", "group", "N5")] + _VDI("30") + _ALL_NM,
+    "high_si_aluminium": [("Kennametal", "group", "N3"), ("Widia", "group", "N3"), ("Seco Tools", "SMG", "N3"),
+                          ("Sandvik Coromant", "MC", "N1.4.C.NS")] + _VDI("25"),
+}
+WHY = {
+    "thermoplastic": "thermoplastic: Kennametal / WIDIA N5 (nylon, plastics), Seco TP1 (thermoplastic polymers)",
+    "thermoset": "thermoset: Kennametal / WIDIA N5 (phenolics, resins), Seco TS1 (thermosetting polymers), "
+                 "VDI 29 (duroplastics)",
+    "fibre_composite": "glass-fibre plastic: Kennametal / WIDIA N5 (fibreglass), Seco TS1, VDI 29 (fibre plastics)",
+    "carbon_composite": "CFRP: Kennametal / WIDIA N6 (carbon, graphite composites, CFRP), VDI 29 (fibre plastics)",
+    "graphite": "graphite: Kennametal / WIDIA N6, Sandvik O7.0.S.UT (graphite)",
+    "hard_rubber": "hard rubber: Kennametal / WIDIA N5 (rubbers), VDI 30 (hard rubber)",
+    "high_si_aluminium": "cast aluminium, Si > 16 %: Kennametal / WIDIA N3 (high-silicon), Seco N3 (Si > 16 %), "
+                         "Sandvik N1.4.C.NS (Si >= 13 %), VDI 25 (Si > 12 %)",
+}
+STANDARD_SOURCE = "crosswalk (brand group descriptions, materials no brand lists)"
+
+
+def standard_codes(materials: List[Dict], listed) -> List[Dict]:
+    """material_codes rows for the materials above, from GROUPS (skipping brands that list the material)."""
+    out = []
+    for m in materials:
+        kind = ((m.get("names") or {}).get("standard") or {}).get("kind")
+        for brand, scheme, code in GROUPS.get(kind, ()):
+            if (brand, m["wnr"]) in listed:
+                continue
+            out.append({"brand": brand, "scheme": scheme, "code": code, "wnr": m["wnr"], "note": WHY[kind],
+                        "source": STANDARD_SOURCE, "page": None, "inferred": True, "method": "crosswalk",
+                        "confidence": "medium", "accuracy": None, "evidence": {"basis": WHY[kind]}})
+    return out
+
+
 def entries() -> List[Dict]:
     out = [{"wnr": en, "en": en,
             "note": f"ADI, austempered ductile iron (EN 1564 ausferritic spheroidal graphite cast iron): "
                     f"Rm {rm} MPa, A {a} % min."} for en, rm, a in ADI]
     out += [{"wnr": f"UNS {uns}", "uns": uns, "alloy": alloy, "trade": trade,
              "note": "beta titanium alloy"} for uns, alloy, trade in BETA_TI]
+    out += [{"wnr": f"UNS {uns}", "uns": uns, "alloy": f"{aa} ({alloy})", "trade": aa, "kind": "high_si_aluminium",
+             "note": note} for uns, aa, alloy, note in HIGH_SI_AL]
+    out += [{"wnr": key, "alloy": name, "trade": "; ".join(trade), "kind": kind, "family": kind,
+             "note": "non-metal"} for key, name, kind, trade in NONMETALS]
     return out
 
 

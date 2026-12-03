@@ -398,7 +398,18 @@ def _block_rows(block, mc, cmc, desc, group, hardness, hb, grades, where, warnin
                 if w[4] == "-":
                     continue
                 fmin, fmax = (float(v) for v in RANGE2_RE.match(w[4]).groups())
-                for rank, (grade, vc) in enumerate(grades, start=1):
+                notes = []
+                if fmin > fmax:               # DS20 cast iron prints "0.08-0.07"
+                    fmin, fmax = fmax, fmin
+                    notes.append(f"feed printed as {w[4]} (high value first); stored low to high")
+                for rank, (grade, vc0) in enumerate(grades, start=1):
+                    vc, vnote = vc0, []
+                    known = [v for v in vc0 if v is not None]
+                    if known != sorted(known):   # DS20 malleable iron, GC4344: "180 150 140"
+                        vc = [min(known), None, max(known)] if len(known) == 3 else vc0
+                        vnote = [f"speeds printed as {' / '.join(f'{v:g}' for v in known)} (not in min / recommended "
+                                 f"/ max order, likely a misprint); stored as the range {min(known):g}-{max(known):g}"]
+                    note = notes + vnote
                     out.append({
                         "brand": BRAND, "grade": grade, "catalog_number": "",
                         "tool_family": family, "operation": f"{operation}; {name}" if operation else name,
@@ -412,7 +423,8 @@ def _block_rows(block, mc, cmc, desc, group, hardness, hb, grades, where, warnin
                         "modifiers": {"grade_rank": rank, "geometries": [name.split(", ")[-1]],
                                       "note": "speeds and feeds are independent min / recommended / max values"}
                                      | ({"fn_mid_note": "middle of the feed range, the catalog's recommended start"}
-                                        if start_note else {}) | central_note,
+                                        if start_note else {}) | central_note
+                                     | ({"catalog_note": "; ".join(note)} if note else {}),
                         "source": source, "page": page.number + 1,
                     })
         return out
