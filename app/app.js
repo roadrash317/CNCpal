@@ -1,6 +1,7 @@
-/* CNCpal web app: search -> material overview -> speeds & feeds, and tool lookup.
+/* CNCpal web app: search -> material overview -> speeds & feeds or best picks per brand, and tool lookup.
  * Plain JavaScript, no build step. Data comes from the Supabase query functions (search_all,
- * search_materials, material_overview, material_recommendations, tool_speeds, tool_feed_window)
+ * search_materials, material_overview, material_recommendations, tool_speeds, tool_feed_window,
+ * best_picks, best_inserts_for_code)
  * through the REST endpoint /rest/v1/rpc/<function>, with the anon key from config.js.
  * All text from the database is set with textContent (never as markup).
  */
@@ -218,8 +219,8 @@
   function feedCell(r, R) {
     const ft = R.feedType(r) === "hex" ? "fz" : R.feedType(r);
     const fs = (r._feeds || R.feeds(r)).filter((x) => x != null).map((x) => feed(x, ft));
-    if (!fs.length) return h("td", { class: "mono nowrap", text: "—" });
-    return h("td", { class: "nowrap" }, h("div", { class: "mono", text: `${ft} ${fs.join(" · ")} ${feedUnit(ft)}` }),
+    if (!fs.length) return h("td", { class: "mono nowrap c-feed", "data-label": "Feed", text: "—" });
+    return h("td", { class: "nowrap c-feed", "data-label": "Feed" }, h("div", { class: "mono", text: `${ft} ${fs.join(" · ")} ${feedUnit(ft)}` }),
       r._calc ? h("div", { class: "calc", title: r._calc, text: "calculated" }) : null,
       r._calc && R.feedType(r) !== "hex" ? h("div", { class: "small muted mono", text: `printed ${r._printedFeeds.filter((x) => x != null).map((x) => feed(x, ft)).join(" · ")}` }) : null);
   }
@@ -242,6 +243,7 @@
     const { parts, q } = parseHash();
     const alive = () => token === renderToken;
     if (parts[0] === "m" && parts[1] && parts[2] === "speeds") return speedsView(parts[1], q, alive);
+    if (parts[0] === "m" && parts[1] && parts[2] === "best") return bestView(parts[1], q, alive);
     if (parts[0] === "m" && parts[1]) return materialView(parts[1], alive);
     if (parts[0] === "t" && parts[1] && parts[2]) return toolView(parts[1], parts.slice(2).join("/"), q, alive);
     return searchView(q, alive);
@@ -394,6 +396,10 @@
       setView(
         h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/", text: "Search" })),
         materialHeader(m),
+        apps.length ? h("a", { class: "card best-link", href: `#/m/${encodeURIComponent(wnr)}/best` },
+          h("span", {}, h("b", { text: "Best picks per brand" }),
+            h("span", { class: "muted", text: " — each brand's top grade and inserts for this material, and one overall pick" })),
+          h("span", { "aria-hidden": "true", text: "→" })) : null,
         h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px" },
           h("h2", { text: "Starting speeds by operation" }),
           h("span", { class: "small muted", text: `bar = 10th–90th percentile of each brand's rows, mark = median · Vc in ${vcUnit()}` })),
@@ -418,6 +424,145 @@
           h("div", { class: "rng" + (r.code_inferred ? " estimate" : ""), style: `left:${pct(r.vc_low_m_min)}%;width:${Math.max(1.5, pct(r.vc_high_m_min) - pct(r.vc_low_m_min))}%` }),
           h("div", { class: "med", style: `left:calc(${pct(r.vc_median_m_min)}% - 1px)` })),
         h("span", { class: "g", title: r.best_grade || "", text: r.best_grade || "—" }))));
+  }
+
+  // ---------- best picks ----------
+  // Each brand's best grades for a material and operation (best_picks), or each brand's inserts for a shape and
+  // size (best_inserts_for_code), and one overall pick. "Best" within a brand: the brand's own catalog pick, then
+  // the fastest grade. Across brands there is no common scale, so the overall pick is labelled for what it is.
+  const BASIS_TEXT = {
+    "catalog recommended": "Catalog recommended", "catalog first choice": "Catalog first choice",
+    "fastest grade": "Fastest grade", "no speeds for this material": "No speeds for this material"
+  };
+  const CUTS = ["finishing", "medium", "roughing"];
+  const cap = (t) => t ? t[0].toUpperCase() + t.slice(1) : t;
+  const fnRange = (lo, hi, ft) => lo == null && hi == null ? null
+    : `${ft || "fn"} ${[...new Set([lo, hi].filter((x) => x != null).map((x) => feed(x, ft || "fn")))].join(" – ")} ${feedUnit(ft || "fn")}`;
+  function topPick(picks) {      // listed material before estimate, catalog pick before fastest grade, then speed
+    const score = (p) => [p.code_inferred ? 0 : 1, p.basis.startsWith("catalog") ? 1 : 0, +p.vc_median_m_min || 0];
+    return picks.filter((p) => p.vc_median_m_min != null).sort((a, b) => {
+      const x = score(a), y = score(b);
+      return (y[0] - x[0]) || (y[1] - x[1]) || (y[2] - x[2]);
+    })[0] || null;
+  }
+  function basisTag(p) {
+    return h("span", { class: "basis" + (p.basis.startsWith("catalog") ? " basis-cat" : ""), text: BASIS_TEXT[p.basis] || p.basis });
+  }
+
+  async function bestView(wnr, q, alive) {
+    view.replaceChildren(h("p", { class: "loading", text: "Loading…" }));
+    rerender = () => bestView(wnr, q, alive);
+    const code = (q.get("code") || "").trim();
+    const cut = CUTS.includes(q.get("cut")) ? q.get("cut") : "";
+    const setQ = (k, v) => { const n = new URLSearchParams(q); if (v === null || v === "") n.delete(k); else n.set(k, v); go(["m", wnr, "best"], n); };
+    try {
+      const [m, ov] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr })]);
+      if (!alive()) return;
+      if (!m) { view.replaceChildren(h("div", { class: "error", text: `No material ${wnr}.` })); return; }
+      rememberMaterial(m);
+      const mname = matName(m).name;
+      const apps = Object.keys(APPS).filter((a) => ov.some((r) => r.application === a));
+      const app = apps.includes(q.get("app")) ? q.get("app") : (apps.includes("GENERAL TURNING") ? "GENERAL TURNING" : apps[0]);
+      const [picks, ins] = await Promise.all([
+        app ? api("best_picks", { p_wnr: wnr, p_application: app }) : [],
+        code ? api("best_inserts_for_code", { p_wnr: wnr, p_code: code }) : null]);
+      if (!alive()) return;
+
+      const codeInput = h("input", { id: "code", type: "search", autocomplete: "off", placeholder: "CNMG 12 04 08, SEKN 1203 …", value: code });
+      const filters = h("section", { class: "card filters", "aria-label": "Filters" },
+        code ? null : h("div", { class: "field" }, h("label", { for: "app", class: "label", text: "Operation" }),
+          (() => { const s = h("select", { id: "app" }, apps.map((a) => h("option", { value: a, text: APPS[a] }))); s.value = app || "";
+            s.addEventListener("change", () => setQ("app", s.value)); return s; })()),
+        h("form", { class: "field", onsubmit: (e) => { e.preventDefault(); setQ("code", codeInput.value.trim()); } },
+          h("label", { for: "code", class: "label", text: "Insert shape and size (optional)" }),
+          h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, codeInput,
+            h("button", { type: "submit", class: "chip", text: "Find inserts" }),
+            code ? h("button", { type: "button", class: "chip", text: "Clear", onclick: () => setQ("code", null) }) : null)),
+        h("div", { class: "field" }, h("span", { class: "label", id: "cutl", text: "Cut (chipbreaker)" }),
+          h("div", { class: "chips", role: "group", "aria-labelledby": "cutl" },
+            ["", ...CUTS].map((c) => h("button", { type: "button", class: "chip", "aria-pressed": String(cut === c),
+              text: c ? cap(c) : "Any", onclick: () => setQ("cut", c || null) })))));
+
+      const head = [
+        h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/", text: "Search" }), h("span", { "aria-hidden": "true", text: "/" }),
+          h("a", { href: "#/m/" + encodeURIComponent(wnr), text: mname }), h("span", { "aria-hidden": "true", text: "/" }),
+          h("span", { style: "color:var(--ink);font-weight:600", text: "Best picks" })),
+        h("div", {}, h("h1", { style: "font-size:clamp(26px,4vw,34px)", text: code ? `${code.toUpperCase()} inserts for ${mname}` : `Best picks for ${mname}` }),
+          h("p", { class: "muted", style: "margin:6px 0 0;max-width:880px", text: "Within each brand, the brand's own catalog pick comes first (the grade its insert list recommends for this material group, or its table's first choice), then the fastest grade." })),
+        filters];
+
+      if (code) { setView(head, insertResults(ins, wnr, mname, code, cut)); return; }
+      const byBrand = new Map();
+      picks.forEach((p) => (byBrand.get(p.brand) || byBrand.set(p.brand, []).get(p.brand)).push(p));
+      const firsts = [...byBrand.values()].map((l) => l[0]);
+      const top = topPick(firsts);
+      setView(head,
+        !picks.length ? h("p", { class: "card empty", text: `No brand prints ${APPS[app] ? APPS[app].toLowerCase() : ""} data for ${mname}.` }) : null,
+        top ? h("section", { class: "card top-pick", "aria-labelledby": "tp" },
+          h("div", { class: "eyebrow", id: "tp", text: "Overall pick" }),
+          h("div", { class: "tp-main" },
+            h("div", {}, h("div", { class: "small muted", text: brandShort(top.brand) }), h("div", { class: "tp-grade mono", text: top.grade })),
+            h("div", { class: "tp-vc" }, h("span", { class: "label", text: `Start Vc · ${vcUnit()}` }), h("b", { class: "mono", text: String(vc(top.vc_median_m_min)) }))),
+          h("p", { class: "small muted", style: "margin:0", text: "The highest catalog starting speed among the brands' first picks, from brands that list this material themselves (estimates only if none do) and preferring catalog picks. Brands rate speeds on their own scales, so this is the fastest-rated start, not a measured best: check the brand cards below." })) : null,
+        picks.length ? h("div", { class: "bp-grid" }, [...byBrand.entries()].map(([b, l]) => brandCard(b, l, wnr, app, cut))) : null,
+        h("p", { class: "small muted", style: "margin:0;max-width:880px", text: "Speeds are the median of the brand's catalog rows for that grade in this material (range: 10th–90th percentile). Chipbreakers are classed by the middle of their feed window: finishing under 0.2, medium under 0.4, roughing above (mm/rev); shown where the brand prints feed windows, mostly turning. Enter a shape and size to see each brand's exact inserts." }));
+    } catch (err) { showError(view, err); }
+  }
+  function brandCard(brand, list, wnr, app, cut) {
+    const p = list[0];
+    const cbs = (p.chipbreakers || []).filter((c) => !cut || c.class === cut);
+    const ft = p.feed_type === "hex" ? "fz" : p.feed_type;
+    return h("section", { class: "card bp-card" + (p.code_inferred ? " estimate" : ""), "aria-label": brandShort(brand) },
+      h("div", { class: "bp-head" }, h("b", { text: brandShort(brand) }), basisTag(p),
+        p.code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null),
+      h("div", { class: "bp-main" },
+        h("div", { class: "tp-grade mono", text: p.grade }),
+        h("div", { class: "tp-vc" }, h("span", { class: "label", text: `Start Vc · ${vcUnit()}` }),
+          h("b", { class: "mono", text: p.vc_median_m_min != null ? String(vc(p.vc_median_m_min)) : "—" }))),
+      h("dl", { class: "bp-facts" },
+        p.vc_low_m_min != null && p.vc_high_m_min != null && p.vc_low_m_min !== p.vc_high_m_min
+          ? h("div", {}, h("dt", { text: "Vc range" }), h("dd", { class: "mono", text: `${vc(p.vc_low_m_min)} – ${vc(p.vc_high_m_min)}` })) : null,
+        fnRange(p.fn_low, p.fn_high, ft) ? h("div", {}, h("dt", { text: "Feed" }), h("dd", { class: "mono", text: fnRange(p.fn_low, p.fn_high, ft) })) : null,
+        p.grade_fit_pct != null ? h("div", {}, h("dt", { text: "Grade fit" }), h("dd", { class: "mono", text: Math.round(p.grade_fit_pct) + "%" })) : null,
+        p.inserts_n ? h("div", {}, h("dt", { text: "Sold in" }), h("dd", { text: `${nf(p.inserts_n)} ${p.inserts_n === 1 ? "insert" : "inserts"}` })) : null),
+      cbs.length ? h("div", { class: "bp-cbs" }, h("span", { class: "label", text: "Chipbreakers in this grade" }),
+        h("ul", {}, cbs.map((c) => h("li", {}, h("b", { class: "mono", text: c.geometry }),
+          h("span", { class: "muted", text: ` ${c.class} · ${fnRange(c.fn_min, c.fn_max, "fn")}${c.ap_min != null ? ` · ap ${len(c.ap_min, 2)}–${len(c.ap_max, 2)} ${lenUnit()}` : ""}` }))))) 
+        : (cut && (p.chipbreakers || []).length ? h("p", { class: "small muted", style: "margin:0", text: `No ${cut} chipbreaker with feed windows in ${p.grade}.` }) : null),
+      list.length > 1 ? h("p", { class: "small", style: "margin:0" }, h("span", { class: "muted", text: "Also: " }),
+        list.slice(1).map((x, i) => [i ? ", " : "", h("b", { class: "mono", text: x.grade }),
+          h("span", { class: "muted", text: ` (${x.vc_median_m_min != null ? vc(x.vc_median_m_min) : "—"}${x.basis.startsWith("catalog") ? ", catalog" : ""})` })]).flat()) : null,
+      h("a", { class: "small", href: `#/m/${encodeURIComponent(wnr)}/speeds?app=${encodeURIComponent(app)}&brand=${encodeURIComponent(brand)}`, text: "All rows for this brand →" }));
+  }
+  function insertResults(rows, wnr, mname, code, cut) {
+    if (!rows || !rows.length) return h("p", { class: "card empty", text: `No inserts starting with ${code.toUpperCase()}. Try the shape and size only, e.g. CNMG 12 04 08 or CNMG120408.` });
+    const shown = rows.filter((r) => !cut || r.cut_class === cut);
+    const byBrand = new Map();
+    shown.forEach((r) => (byBrand.get(r.brand) || byBrand.set(r.brand, []).get(r.brand)).push(r));
+    const firsts = [...byBrand.values()].map((l) => l[0]);
+    const top = topPick(firsts);
+    const unclassed = cut ? [...new Set(rows.map((r) => r.brand))].filter((b) => !byBrand.has(b)) : [];
+    return [
+      top ? h("section", { class: "card top-pick", "aria-labelledby": "tp" },
+        h("div", { class: "eyebrow", id: "tp", text: "Overall pick" }),
+        h("div", { class: "tp-main" },
+          h("div", {}, h("div", { class: "small muted", text: `${brandShort(top.brand)} · ${top.grade}` }),
+            h("a", { class: "tp-grade mono", href: `#/t/${encodeURIComponent(top.brand)}/${encodeURIComponent(top.insert_code)}?m=${encodeURIComponent(wnr)}`, text: top.insert_code })),
+          h("div", { class: "tp-vc" }, h("span", { class: "label", text: `Start Vc · ${vcUnit()}` }), h("b", { class: "mono", text: String(vc(top.vc_median_m_min)) }))),
+        h("p", { class: "small muted", style: "margin:0", text: "The highest catalog starting speed among each brand's first insert, preferring brands that list this material themselves and catalog picks. Brands rate speeds on their own scales: compare within a brand first." })) : null,
+      byBrand.size ? h("div", { class: "bp-grid" }, [...byBrand.entries()].map(([b, l]) =>
+        h("section", { class: "card bp-card", "aria-label": brandShort(b) },
+          h("div", { class: "bp-head" }, h("b", { text: brandShort(b) }), l[0].code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null),
+          h("ol", { class: "bp-ins" }, l.slice(0, 3).map((r) => h("li", {},
+            h("div", { class: "bp-ins-row" },
+              h("a", { class: "mono", style: "font-weight:600", href: `#/t/${encodeURIComponent(r.brand)}/${encodeURIComponent(r.insert_code)}?m=${encodeURIComponent(wnr)}`, text: r.insert_code }),
+              h("b", { class: "mono", text: r.vc_median_m_min != null ? `${vc(r.vc_median_m_min)} ${vcUnit()}` : "—" })),
+            h("div", { class: "small" }, h("span", { class: "mono", text: r.grade }), " ", basisTag(r)),
+            h("div", { class: "small muted", text: [r.cut_class ? `${r.cut_class} chipbreaker ${r.chipbreaker}` : (r.chipbreaker ? `chipbreaker ${r.chipbreaker}` : ""),
+              fnRange(r.cb_fn_min, r.cb_fn_max, "fn"), APPS[r.application]].filter(Boolean).join(" · ") }))))))) 
+        : h("p", { class: "card empty", text: `No ${cut} inserts with a classed chipbreaker. Choose "Any" to see every insert.` }),
+      unclassed.length ? h("p", { class: "small muted", style: "margin:0", text: `${unclassed.map(brandShort).join(", ")}: no chipbreaker feed windows, so not shown for "${cut}". Choose "Any" to see them.` }) : null,
+      h("p", { class: "small muted", style: "margin:0;max-width:880px", text: `Each insert takes the grade it is sold in that suits ${mname} best: grades with catalog speeds for this material first, then the brand's catalog recommendation, then the fastest. Up to 3 inserts per brand; open one for its full speeds and feed window.` })];
   }
 
   // ---------- speeds & feeds ----------
@@ -496,7 +641,7 @@
     } catch (err) { showError(view, err); }
   }
   function speedsTable(rows, milling) {
-    return h("table", { style: "min-width:1000px" },
+    return h("table", { class: "rtable" },
       h("thead", {}, h("tr", {},
         h("th", { scope: "col", text: "Brand · grade" }), h("th", { scope: "col", text: "Grade fit" }),
         h("th", { scope: "col", text: "Material class" }), h("th", { scope: "col", text: "Tool · operation" }),
@@ -508,17 +653,17 @@
           ? (paired ? `${vc(r.vc_min_m_min)} · ${vc(r.vc_mid_m_min)} · ${vc(r.vc_max_m_min)}` : `${vc(r.vc_min_m_min)} – ${vc(r.vc_max_m_min)}`) : r.vc_max_m_min != null ? `≤ ${vc(r.vc_max_m_min)}` : "—";
         const dia = r.dc_min_mm != null ? ` · Ø ${len(r.dc_min_mm)}${r.dc_max_mm != null && r.dc_max_mm !== r.dc_min_mm ? "–" + len(r.dc_max_mm) : ""} ${lenUnit()}` : "";
         return h("tr", { class: r.code_inferred ? "estimate" : null },
-          h("th", { scope: "row", style: "font-weight:400" }, h("div", { class: "small muted", text: brandShort(r.brand) }), h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade })),
-          h("td", {}, r.grade_fit_pct != null ? h("div", { class: "fit" }, h("i", {}, h("b", { style: `width:${Math.round(r.grade_fit_pct)}%` })), h("span", { class: "mono small", text: Math.round(r.grade_fit_pct) + "%" })) : "—"),
-          h("td", {}, h("div", { class: "mono small", text: r.brand_material_code }), r.code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null,
+          h("th", { scope: "row", class: "c-who", style: "font-weight:400" }, h("div", { class: "small muted", text: brandShort(r.brand) }), h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade })),
+          h("td", { class: "c-fit", "data-label": "Grade fit" }, r.grade_fit_pct != null ? h("div", { class: "fit" }, h("i", {}, h("b", { style: `width:${Math.round(r.grade_fit_pct)}%` })), h("span", { class: "mono small", text: Math.round(r.grade_fit_pct) + "%" })) : "—"),
+          h("td", { class: "c-mat" }, h("div", { class: "mono small", text: r.brand_material_code }), r.code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null,
             h("div", { class: "small muted", text: (r.brand_material || "").slice(0, 60) })),
-          h("td", {}, h("div", { text: r.tool_family || APPS[r.application] }), h("div", { class: "small muted", text: (r.operation || "") + dia }),
+          h("td", { class: "c-tool" }, h("div", { text: r.tool_family || APPS[r.application] }), h("div", { class: "small muted", text: (r.operation || "") + dia }),
             milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null,
             r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null),
-          h("td", { class: "num big", text: r.vc_typical_m_min != null ? String(vc(r.vc_typical_m_min)) : "—" }),
-          h("td", { class: "mono nowrap", text: range }),
+          h("td", { class: "num big c-vc", "data-label": `Start Vc · ${vcUnit()}`, text: r.vc_typical_m_min != null ? String(vc(r.vc_typical_m_min)) : "—" }),
+          h("td", { class: "mono nowrap c-range", "data-label": `Vc range · ${vcUnit()}`, text: range }),
           feedCell(r, R_REC),
-          h("td", { class: "small muted", text: `${r.source || ""}${r.page ? " p. " + r.page : ""}` }));
+          h("td", { class: "small muted c-src", text: `${r.source || ""}${r.page ? " p. " + r.page : ""}` }));
       })));
   }
 
@@ -611,7 +756,7 @@
     } catch (err) { showError(view, err); }
   }
   function toolTable(rows, milling) {
-    return h("table", { style: "min-width:900px" },
+    return h("table", { class: "rtable rtable-tool" },
       h("thead", {}, h("tr", {},
         h("th", { scope: "col", text: "Grade" }), h("th", { scope: "col", text: "Material class" }), h("th", { scope: "col", text: "Table · operation" }),
         h("th", { scope: "col", class: "num", text: `Start Vc · ${vcUnit()}` }), h("th", { scope: "col", text: "Vc range" }), h("th", { scope: "col", text: "Feed" }))),
@@ -622,13 +767,13 @@
         const band = r.printed_diameter_mm != null ? `printed for Ø ${len(r.printed_diameter_mm)} ${lenUnit()}`
           : (r.dc_min_mm != null ? `Ø ${len(r.dc_min_mm)}${r.dc_max_mm != null && r.dc_max_mm !== r.dc_min_mm ? "–" + len(r.dc_max_mm) : ""} ${lenUnit()}` : "");
         return h("tr", { class: r.code_inferred ? "estimate" : null },
-          h("th", { scope: "row" }, h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade }), r.recommendation === "recommended" ? h("div", { class: "first", text: "first choice" }) : null),
-          h("td", {}, h("div", { class: "mono small", text: r.material_code }), h("div", { class: "small muted", text: [(r.material || "").slice(0, 50), r.hardness].filter(Boolean).join(" · ") })),
-          h("td", {}, h("div", { text: r.tool_family }), h("div", { class: "small muted", text: [r.operation, band].filter(Boolean).join(" · ") }),
+          h("th", { scope: "row", class: "c-who" }, h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade }), r.recommendation === "recommended" ? h("div", { class: "first", text: "first choice" }) : null),
+          h("td", { class: "c-mat" }, h("div", { class: "mono small", text: r.material_code }), h("div", { class: "small muted", text: [(r.material || "").slice(0, 50), r.hardness].filter(Boolean).join(" · ") })),
+          h("td", { class: "c-tool" }, h("div", { text: r.tool_family }), h("div", { class: "small muted", text: [r.operation, band].filter(Boolean).join(" · ") }),
             milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null,
             r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null),
-          h("td", { class: "num big", text: r.vc_start_m_min != null ? String(vc(r.vc_start_m_min)) : "—" }),
-          h("td", { class: "mono nowrap", text: range }),
+          h("td", { class: "num big c-vc", "data-label": `Start Vc · ${vcUnit()}`, text: r.vc_start_m_min != null ? String(vc(r.vc_start_m_min)) : "—" }),
+          h("td", { class: "mono nowrap c-range", "data-label": `Vc range · ${vcUnit()}`, text: range }),
           feedCell(r, R_TOOL));
       })));
   }

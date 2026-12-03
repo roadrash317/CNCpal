@@ -37,6 +37,8 @@ Then compute the derived layers. Re-run both after loading new cutting data or m
 ```bash
 python infer_material_codes.py   # layer 1: a brand's group for materials its own list leaves out (flagged inferred)
                                  #   (ISCAR's VDI groups vote too; a short hand table, HAND, covers common grades the votes can't place)
+python derive_parent_codes.py    # Sandvik's sub-group 0 rows (M1.0.Z.AQ) for materials listed in a sub-group (304: M1.1.Z.AQ);
+                                 #   used only in tables that print no row for the material's own code
 python tool_codes.py             # one searchable row per brand and tool / insert code (search_tools, search_all)
 python material_names.py         # searchable names per material (validated per standard, plus trade names) for search_materials
 python widia_material_codes.py    # WIDIA's groups linked via Kennametal's (estimates included); its VDI 3323 threading groups via ISCAR's
@@ -48,10 +50,11 @@ python machinability.py          # layer 2: machinability % and grade fit %
 - **Machinability %** (`material_machinability`, view `material_machinability_chart`): cutting speed relative to C45 / 1045 (W.-Nr. 1.0503 = 100). It is the median across brands, and each brand's value comes from comparing its groups against the reference group in the same tool context. Soft and hardened (ISO H) conditions get separate values. `spread_pct` shows how far the brands disagree. WIDIA's material groups are copied from Kennametal's, so the two brands always put a material in the same group; their speeds are separate, but the median can lean toward Kennametal's grouping and `spread_pct` can understate disagreement.
 - **Grade fit %** (`grade_fit`): for each brand, material group and application, each grade's recommended speed relative to the fastest grade (best = 100). It ranks grades by speed only, not by toughness or cost.
 - Both appear in `material_cutting_data` as `machinability_pct` and `grade_fit_pct`.
+- **Best picks** (`best_picks(wnr, application)`, `best_inserts_for_code(wnr, code)`): each brand's best grades for a material and operation. Within a brand, catalog picks come first: grades its insert list marks `recommended` for the material's ISO group, or the grade its table ranks first (Ingersoll milling). Grade fit and speed come next. Each pick lists the chipbreakers sold in that grade, classed finishing / medium / roughing by their feed window where the brand prints one. Given an insert code or its start (`CNMG 12 04 08`), the second function returns each brand's matching inserts, with the grade picked the same way and its speed in the material. Both run on `material_rows(wnr, application)`, an internal helper.
 
 ## Web app
 
-`app/` is a small web app on the query functions: search (materials and tool codes), material overview, speeds & feeds, and tool lookup for any tool and material. See `app/README.md`; it publishes to GitHub Pages with `.github/workflows/pages.yml`.
+`app/` is a small web app on the query functions: search (materials and tool codes), material overview, speeds & feeds, best picks per brand (with one overall pick, and each brand's inserts for a shape and size), and tool lookup for any tool and material. See `app/README.md`; it publishes to GitHub Pages with `.github/workflows/pages.yml`.
 
 ## Setup
 ```bash
