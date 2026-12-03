@@ -1,7 +1,7 @@
 /* CNCpal web app: search -> material overview -> speeds & feeds or best picks per brand, and tool lookup.
  * Plain JavaScript, no build step. Data comes from the Supabase query functions (search_all,
  * search_materials, material_overview, material_recommendations, tool_speeds, tool_feed_window,
- * best_picks, best_inserts_for_code)
+ * best_picks, best_inserts_for_code; each takes p_hrc for a hardened condition, ?hrc= in the URL)
  * through the REST endpoint /rest/v1/rpc/<function>, with the anon key from config.js.
  * All text from the database is set with textContent (never as markup).
  */
@@ -65,6 +65,22 @@
         "group descriptions and related grades. Treat these numbers as a starting point.";
     return `${b}'s catalog doesn't list ${mname} by name; CNCpal placed it in one of the brand's groups from the other brands' groups. Treat these numbers as a starting point.`;
   };
+  // Hardened condition (?hrc=55): steels and cast irons can be shown hardened. Each brand's speeds then come from
+  // its hardened group for that hardness (material_links in the database); Seco's groups are by kind of steel.
+  const HARDENABLE = new Set(["unalloyed", "free_cutting", "low_alloy", "high_alloy", "cast_steel",
+    "stainless_ferritic_martensitic", "gray_iron", "nodular_iron", "malleable_iron", "cgi_iron"]);
+  const HRC_STEPS = [45, 50, 55, 60, 65];
+  const hrcOf = (q) => { const v = +(q && q.get("hrc")); return HRC_STEPS.includes(v) ? v : null; };
+  const withHrc = (url, hrc) => hrc ? url + (url.includes("?") ? "&" : "?") + "hrc=" + hrc : url;
+  function conditionBar(m, hrc, pick) {
+    if (!m || !HARDENABLE.has(m.family)) return null;
+    return h("div", { class: "field" }, h("span", { class: "label", id: "condl", text: "Condition" }),
+      h("div", { class: "chips", role: "group", "aria-labelledby": "condl" },
+        [null, ...HRC_STEPS].map((v) => h("button", { type: "button", class: "chip", "aria-pressed": String(hrc === v),
+          text: v ? `${v} HRC` : "As supplied", onclick: () => pick(v) }))));
+  }
+  const hardNote = (hrc) => hrc ? h("p", { class: "small muted", style: "margin:0;max-width:880px",
+    text: `Hardened to ${hrc} HRC: each brand's speeds come from its group for hardened material at that hardness (Seco: its group for this kind of steel). Brands print hardened speeds mostly for CBN, ceramic and hard-milling grades, so fewer tools appear.` }) : null;
   const STD_LABEL = { aisi: "AISI / SAE", en: "EN / DIN", wnr: "W.-Nr.", uns: "UNS", jis: "JIS" };
   const vc = (m) => m == null ? null : (settings.inch ? Math.round(m * 3.28084) : Math.round(m));
   const vcUnit = () => settings.inch ? "SFM" : "m/min";
@@ -244,7 +260,7 @@
     const alive = () => token === renderToken;
     if (parts[0] === "m" && parts[1] && parts[2] === "speeds") return speedsView(parts[1], q, alive);
     if (parts[0] === "m" && parts[1] && parts[2] === "best") return bestView(parts[1], q, alive);
-    if (parts[0] === "m" && parts[1]) return materialView(parts[1], alive);
+    if (parts[0] === "m" && parts[1]) return materialView(parts[1], q, alive);
     if (parts[0] === "t" && parts[1] && parts[2]) return toolView(parts[1], parts.slice(2).join("/"), q, alive);
     return searchView(q, alive);
   }
@@ -379,11 +395,12 @@
         h("span", { class: "small muted", text: m.machinability_pct != null ? `of C45 / 1045, annealed / soft condition, median of ${m.n_brands} brand${m.n_brands === 1 ? "" : "s"}.` : "Not enough data to compare with C45 / 1045." })));
   }
 
-  async function materialView(wnr, alive) {
+  async function materialView(wnr, q, alive) {
     view.replaceChildren(h("p", { class: "loading", text: "Loading…" }));
-    rerender = () => materialView(wnr, alive);
+    rerender = () => materialView(wnr, q, alive);
+    const hrc = hrcOf(q);
     try {
-      const [m, ov] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr })]);
+      const [m, ov] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr, p_hrc: hrc })]);
       if (!alive()) return;
       if (!m) { view.replaceChildren(h("div", { class: "error", text: `No material ${wnr}.` })); return; }
       rememberMaterial(m);
@@ -396,25 +413,29 @@
       setView(
         h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/", text: "Search" })),
         materialHeader(m),
-        apps.length ? h("a", { class: "card best-link", href: `#/m/${encodeURIComponent(wnr)}/best` },
+        HARDENABLE.has(m.family) ? h("section", { class: "card filters", "aria-label": "Condition" },
+          conditionBar(m, hrc, (v) => go(["m", wnr], v ? new URLSearchParams({ hrc: String(v) }) : null)), hardNote(hrc)) : null,
+        apps.length ? h("a", { class: "card best-link", href: withHrc(`#/m/${encodeURIComponent(wnr)}/best`, hrc) },
           h("span", {}, h("b", { text: "Best picks per brand" }),
             h("span", { class: "muted", text: " — each brand's top grade and inserts for this material, and one overall pick" })),
           h("span", { "aria-hidden": "true", text: "→" })) : null,
         h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px" },
           h("h2", { text: "Starting speeds by operation" }),
           h("span", { class: "small muted", text: `bar = 10th–90th percentile of each brand's rows, mark = median · Vc in ${vcUnit()}` })),
-        anyEst ? h("p", { class: "note-est", text: "Dashed bars are estimates: that brand's catalog doesn't list this material, so CNCpal placed it in one of the brand's groups from the other brands' groups. Treat them as a starting point." }) : null,
-        apps.length ? h("div", { class: "grid-apps" }, apps.map((a) => appCard(wnr, a, byApp[a], scale)))
-          : h("p", { class: "card empty", text: "No brand prints cutting data for this material yet." }));
+        anyEst ? h("p", { class: "note-est", text: hrc
+          ? "Dashed bars are estimates: Seco doesn't list this material hardened, so CNCpal uses Seco's hardened group for this kind of steel. Treat them as a starting point."
+          : "Dashed bars are estimates: that brand's catalog doesn't list this material, so CNCpal placed it in one of the brand's groups from the other brands' groups. Treat them as a starting point." }) : null,
+        apps.length ? h("div", { class: "grid-apps" }, apps.map((a) => appCard(wnr, a, byApp[a], scale, hrc)))
+          : h("p", { class: "card empty", text: hrc ? `No brand prints speeds for hardened material at ${hrc} HRC.` : "No brand prints cutting data for this material yet." }));
     } catch (err) { showError(view, err); }
   }
-  function appCard(wnr, app, rows, scale) {
+  function appCard(wnr, app, rows, scale, hrc) {
     rows.sort((a, b) => (b.vc_median_m_min || 0) - (a.vc_median_m_min || 0));
     const total = rows.reduce((s, r) => s + r.rows_n, 0);
     const pct = (x) => Math.max(0, Math.min(100, (x / scale) * 100));
     return h("section", { class: "card app-card" },
       h("header", {}, h("h3", { text: APPS[app] }),
-        h("a", { href: `#/m/${encodeURIComponent(wnr)}/speeds?app=${encodeURIComponent(app)}`, style: "font-weight:600;text-decoration:none", text: `${nf(total)} rows →` })),
+        h("a", { href: withHrc(`#/m/${encodeURIComponent(wnr)}/speeds?app=${encodeURIComponent(app)}`, hrc), style: "font-weight:600;text-decoration:none", text: `${nf(total)} rows →` })),
       h("div", { class: "brow small muted mono" }, h("span"),
         h("div", { style: "display:flex;justify-content:space-between" }, ["0", vc(scale / 4), vc(scale / 2), vc(scale * 3 / 4), vc(scale)].map((t) => h("span", { text: String(t) }))),
         h("span", { style: "text-align:right", text: "best grade" })),
@@ -454,9 +475,10 @@
     rerender = () => bestView(wnr, q, alive);
     const code = (q.get("code") || "").trim();
     const cut = CUTS.includes(q.get("cut")) ? q.get("cut") : "";
+    const hrc = hrcOf(q);
     const setQ = (k, v) => { const n = new URLSearchParams(q); if (v === null || v === "") n.delete(k); else n.set(k, v); go(["m", wnr, "best"], n); };
     try {
-      const [m, ov] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr })]);
+      const [m, ov] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr, p_hrc: hrc })]);
       if (!alive()) return;
       if (!m) { view.replaceChildren(h("div", { class: "error", text: `No material ${wnr}.` })); return; }
       rememberMaterial(m);
@@ -464,12 +486,13 @@
       const apps = Object.keys(APPS).filter((a) => ov.some((r) => r.application === a));
       const app = apps.includes(q.get("app")) ? q.get("app") : (apps.includes("GENERAL TURNING") ? "GENERAL TURNING" : apps[0]);
       const [picks, ins] = await Promise.all([
-        app ? api("best_picks", { p_wnr: wnr, p_application: app }) : [],
-        code ? api("best_inserts_for_code", { p_wnr: wnr, p_code: code }) : null]);
+        app ? api("best_picks", { p_wnr: wnr, p_application: app, p_hrc: hrc }) : [],
+        code ? api("best_inserts_for_code", { p_wnr: wnr, p_code: code, p_hrc: hrc }) : null]);
       if (!alive()) return;
 
       const codeInput = h("input", { id: "code", type: "search", autocomplete: "off", placeholder: "CNMG 12 04 08, SEKN 1203 …", value: code });
       const filters = h("section", { class: "card filters", "aria-label": "Filters" },
+        conditionBar(m, hrc, (v) => setQ("hrc", v ? String(v) : null)),
         code ? null : h("div", { class: "field" }, h("label", { for: "app", class: "label", text: "Operation" }),
           (() => { const s = h("select", { id: "app" }, apps.map((a) => h("option", { value: a, text: APPS[a] }))); s.value = app || "";
             s.addEventListener("change", () => setQ("app", s.value)); return s; })()),
@@ -485,13 +508,13 @@
 
       const head = [
         h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/", text: "Search" }), h("span", { "aria-hidden": "true", text: "/" }),
-          h("a", { href: "#/m/" + encodeURIComponent(wnr), text: mname }), h("span", { "aria-hidden": "true", text: "/" }),
+          h("a", { href: withHrc("#/m/" + encodeURIComponent(wnr), hrc), text: mname }), h("span", { "aria-hidden": "true", text: "/" }),
           h("span", { style: "color:var(--ink);font-weight:600", text: "Best picks" })),
-        h("div", {}, h("h1", { style: "font-size:clamp(26px,4vw,34px)", text: code ? `${code.toUpperCase()} inserts for ${mname}` : `Best picks for ${mname}` }),
+        h("div", {}, h("h1", { style: "font-size:clamp(26px,4vw,34px)", text: (code ? `${code.toUpperCase()} inserts for ${mname}` : `Best picks for ${mname}`) + (hrc ? `, ${hrc} HRC` : "") }),
           h("p", { class: "muted", style: "margin:6px 0 0;max-width:880px", text: "Within each brand, the brand's own catalog pick comes first (the grade its insert list recommends for this material group, or its table's first choice), then the fastest grade." })),
-        filters];
+        filters, hardNote(hrc)];
 
-      if (code) { setView(head, insertResults(ins, wnr, mname, code, cut)); return; }
+      if (code) { setView(head, insertResults(ins, wnr, mname, code, cut, hrc)); return; }
       const byBrand = new Map();
       picks.forEach((p) => (byBrand.get(p.brand) || byBrand.set(p.brand, []).get(p.brand)).push(p));
       const firsts = [...byBrand.values()].map((l) => l[0]);
@@ -504,11 +527,11 @@
             h("div", {}, h("div", { class: "small muted", text: brandShort(top.brand) }), h("div", { class: "tp-grade mono", text: top.grade })),
             h("div", { class: "tp-vc" }, h("span", { class: "label", text: `Start Vc · ${vcUnit()}` }), h("b", { class: "mono", text: String(vc(top.vc_median_m_min)) }))),
           h("p", { class: "small muted", style: "margin:0", text: "The highest catalog starting speed among the brands' first picks, from brands that list this material themselves (estimates only if none do) and preferring catalog picks. Brands rate speeds on their own scales, so this is the fastest-rated start, not a measured best: check the brand cards below." })) : null,
-        picks.length ? h("div", { class: "bp-grid" }, [...byBrand.entries()].map(([b, l]) => brandCard(b, l, wnr, app, cut))) : null,
+        picks.length ? h("div", { class: "bp-grid" }, [...byBrand.entries()].map(([b, l]) => brandCard(b, l, wnr, app, cut, hrc))) : null,
         h("p", { class: "small muted", style: "margin:0;max-width:880px", text: "Speeds are the median of the brand's catalog rows for that grade in this material (range: 10th–90th percentile). Chipbreakers are classed by the middle of their feed window: finishing under 0.2, medium under 0.4, roughing above (mm/rev); shown where the brand prints feed windows, mostly turning. Enter a shape and size to see each brand's exact inserts." }));
     } catch (err) { showError(view, err); }
   }
-  function brandCard(brand, list, wnr, app, cut) {
+  function brandCard(brand, list, wnr, app, cut, hrc) {
     const p = list[0];
     const cbs = (p.chipbreakers || []).filter((c) => !cut || c.class === cut);
     const ft = p.feed_type === "hex" ? "fz" : p.feed_type;
@@ -532,9 +555,9 @@
       list.length > 1 ? h("p", { class: "small", style: "margin:0" }, h("span", { class: "muted", text: "Also: " }),
         list.slice(1).map((x, i) => [i ? ", " : "", h("b", { class: "mono", text: x.grade }),
           h("span", { class: "muted", text: ` (${x.vc_median_m_min != null ? vc(x.vc_median_m_min) : "—"}${x.basis.startsWith("catalog") ? ", catalog" : ""})` })]).flat()) : null,
-      h("a", { class: "small", href: `#/m/${encodeURIComponent(wnr)}/speeds?app=${encodeURIComponent(app)}&brand=${encodeURIComponent(brand)}`, text: "All rows for this brand →" }));
+      h("a", { class: "small", href: withHrc(`#/m/${encodeURIComponent(wnr)}/speeds?app=${encodeURIComponent(app)}&brand=${encodeURIComponent(brand)}`, hrc), text: "All rows for this brand →" }));
   }
-  function insertResults(rows, wnr, mname, code, cut) {
+  function insertResults(rows, wnr, mname, code, cut, hrc) {
     if (!rows || !rows.length) return h("p", { class: "card empty", text: `No inserts starting with ${code.toUpperCase()}. Try the shape and size only, e.g. CNMG 12 04 08 or CNMG120408.` });
     const shown = rows.filter((r) => !cut || r.cut_class === cut);
     const byBrand = new Map();
@@ -547,7 +570,7 @@
         h("div", { class: "eyebrow", id: "tp", text: "Overall pick" }),
         h("div", { class: "tp-main" },
           h("div", {}, h("div", { class: "small muted", text: `${brandShort(top.brand)} · ${top.grade}` }),
-            h("a", { class: "tp-grade mono", href: `#/t/${encodeURIComponent(top.brand)}/${encodeURIComponent(top.insert_code)}?m=${encodeURIComponent(wnr)}`, text: top.insert_code })),
+            h("a", { class: "tp-grade mono", href: withHrc(`#/t/${encodeURIComponent(top.brand)}/${encodeURIComponent(top.insert_code)}?m=${encodeURIComponent(wnr)}`, hrc), text: top.insert_code })),
           h("div", { class: "tp-vc" }, h("span", { class: "label", text: `Start Vc · ${vcUnit()}` }), h("b", { class: "mono", text: String(vc(top.vc_median_m_min)) }))),
         h("p", { class: "small muted", style: "margin:0", text: "The highest catalog starting speed among each brand's first insert, preferring brands that list this material themselves and catalog picks. Brands rate speeds on their own scales: compare within a brand first." })) : null,
       byBrand.size ? h("div", { class: "bp-grid" }, [...byBrand.entries()].map(([b, l]) =>
@@ -555,7 +578,7 @@
           h("div", { class: "bp-head" }, h("b", { text: brandShort(b) }), l[0].code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null),
           h("ol", { class: "bp-ins" }, l.slice(0, 3).map((r) => h("li", {},
             h("div", { class: "bp-ins-row" },
-              h("a", { class: "mono", style: "font-weight:600", href: `#/t/${encodeURIComponent(r.brand)}/${encodeURIComponent(r.insert_code)}?m=${encodeURIComponent(wnr)}`, text: r.insert_code }),
+              h("a", { class: "mono", style: "font-weight:600", href: withHrc(`#/t/${encodeURIComponent(r.brand)}/${encodeURIComponent(r.insert_code)}?m=${encodeURIComponent(wnr)}`, hrc), text: r.insert_code }),
               h("b", { class: "mono", text: r.vc_median_m_min != null ? `${vc(r.vc_median_m_min)} ${vcUnit()}` : "—" })),
             h("div", { class: "small" }, h("span", { class: "mono", text: r.grade }), " ", basisTag(r)),
             h("div", { class: "small muted", text: [r.cut_class ? `${r.cut_class} chipbreaker ${r.chipbreaker}` : (r.chipbreaker ? `chipbreaker ${r.chipbreaker}` : ""),
@@ -572,10 +595,11 @@
     const brand = q.get("brand") || "";
     const est = q.get("est") !== "0";
     const dia = q.get("dia") ? +q.get("dia") : null;           // stored in mm
+    const hrc = hrcOf(q);
     const setQ = (k, v) => { const n = new URLSearchParams(q); if (v === null || v === "") n.delete(k); else n.set(k, v); go(["m", wnr, "speeds"], n); };
     rerender = () => speedsView(wnr, q, alive);
     try {
-      const [m, ov] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr })]);
+      const [m, ov] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr, p_hrc: hrc })]);
       // the API returns at most 1000 rows per call: ask brand by brand when the operation has more
       const appBrands = ov.filter((r) => r.application === app);
       const total = appBrands.reduce((t, r) => t + r.rows_n, 0);
@@ -583,7 +607,7 @@
       // pages of 1000: the pages the overview's count calls for are asked at once, then more one by one
       // until a short page (the count can be off: the diameter and estimate filters, a reload in between)
       const ask = async (b, expect) => {
-        const get = (off) => api("material_recommendations", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: b, p_include_inferred: est, max_rows: MAX }, off);
+        const get = (off) => api("material_recommendations", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: b, p_include_inferred: est, max_rows: MAX, p_hrc: hrc }, off);
         const n = Math.max(1, Math.min(Math.ceil(expect / 1000), MAX / 1000));
         const pages = await Promise.all(Array.from({ length: n }, (_, i) => get(i * 1000)));
         let out = pages.flat();
@@ -619,13 +643,14 @@
       const setEng = (t) => { const n = new URLSearchParams(q); n.set("ae", String(t.ae)); n.set("ap", String(t.ap)); go(["m", wnr, "speeds"], n); };
       setView(
         h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/", text: "Search" }), h("span", { "aria-hidden": "true", text: "/" }),
-          h("a", { href: "#/m/" + encodeURIComponent(wnr), text: matName(m).name }), h("span", { "aria-hidden": "true", text: "/" }),
+          h("a", { href: withHrc("#/m/" + encodeURIComponent(wnr), hrc), text: matName(m).name }), h("span", { "aria-hidden": "true", text: "/" }),
           h("span", { style: "color:var(--ink);font-weight:600", text: APPS[app] })),
         h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px" },
-          h("div", {}, h("h1", { style: "font-size:clamp(26px,4vw,34px)", text: `${APPS[app]} in ${matName(m).name}` }),
+          h("div", {}, h("h1", { style: "font-size:clamp(26px,4vw,34px)", text: `${APPS[app]} in ${matName(m).name}` + (hrc ? `, ${hrc} HRC` : "") }),
             h("p", { class: "muted", style: "margin:6px 0 0", text: "Catalog starting values, best grade fit first within each brand." })),
           h("span", { class: "mono muted", text: list.length > shown.length ? `first ${shown.length} of ${nf(list.length)} rows` : `${nf(list.length)} rows` })),
         h("section", { class: "card filters", "aria-label": "Filters" },
+          conditionBar(m, hrc, (v) => setQ("hrc", v ? String(v) : null)),
           h("div", { class: "field" }, h("label", { for: "app", class: "label", text: "Operation" }),
             (() => { const s = h("select", { id: "app" }, apps.map((a) => h("option", { value: a, text: APPS[a] }))); s.value = app; s.addEventListener("change", () => { const n = new URLSearchParams(q); n.set("app", s.value); n.delete("brand"); go(["m", wnr, "speeds"], n); }); return s; })()),
           h("div", { class: "field" }, h("label", { for: "dia", class: "label", text: `Tool diameter (${lenUnit()})` }), diaInput),
@@ -633,10 +658,12 @@
             h("div", { class: "chips", role: "group", "aria-labelledby": "bl" },
               ["", ...brands].map((b) => h("button", { type: "button", class: "chip", "aria-pressed": String(brand === b), text: b ? brandShort(b) : "All", onclick: () => setQ("brand", b || null) })))),
           h("label", { class: "check" }, (() => { const c = h("input", { type: "checkbox" }); c.checked = est; c.addEventListener("change", () => setQ("est", c.checked ? null : "0")); return c; })(), "Include estimates")),
+        hardNote(hrc),
         milling ? engagementPanel(target, setEng) : null,
         app === "GENERAL TURNING" ? turningDepthNote() : null,
         rows.length ? h("div", { class: "card tablebox" }, speedsTable(shown, milling))
-          : h("p", { class: "card empty", text: dia != null ? "No rows for this diameter. Clear the diameter to see every row." : "No rows for this filter." }),
+          : h("p", { class: "card empty", text: dia != null ? "No rows for this diameter. Clear the diameter to see every row."
+            : hrc ? `No ${APPS[app] ? APPS[app].toLowerCase() : ""} speeds for hardened material at ${hrc} HRC. Choose another hardness or operation.` : "No rows for this filter." }),
         h("p", { class: "small muted", style: "margin:0;max-width:880px", text: "Where a catalog pairs each speed with a feed, the range reads speed at light · start · heavy feed. Where it gives only a speed window, the start is the middle of the window. Grade fit: the grade's speed relative to the brand's fastest grade for this material group (100% = fastest). Tables printed per tool diameter apply to the nearest printed size." }));
     } catch (err) { showError(view, err); }
   }
@@ -697,12 +724,13 @@
   // ---------- tool lookup ----------
   async function toolView(brand, code, q, alive) {
     const wnr = q.get("m") || (lastMaterial && lastMaterial.wnr) || "1.7225";
+    const hrc = hrcOf(q);
     rerender = () => toolView(brand, code, q, alive);
     view.replaceChildren(h("p", { class: "loading", text: "Loading…" }));
     try {
       const [tools, m, sp, win] = await Promise.all([
         api("search_tools", { q: code, max_results: 5 }), loadMaterial(wnr),
-        api("tool_speeds", { p_code: code, p_wnr: wnr, p_brand: brand, max_rows: 400 }),
+        api("tool_speeds", { p_code: code, p_wnr: wnr, p_brand: brand, max_rows: 400, p_hrc: hrc }),
         api("tool_feed_window", { p_code: code, p_brand: brand })]);
       if (!alive()) return;
       const t = tools.find((x) => x.brand === brand && x.code === code) || tools[0];
@@ -726,7 +754,7 @@
           if (v.trim().length < 2) { matList.hidden = true; return; }
           const ms = await api("search_materials", { q: v, max_results: 6 }).catch(() => []);
           if (mine !== mseq) return;
-          matList.replaceChildren(...ms.map((x) => h("button", { type: "button", onclick: () => { const n = new URLSearchParams(q); n.set("m", x.wnr); go(["t", brand, code], n); } },
+          matList.replaceChildren(...ms.map((x) => h("button", { type: "button", onclick: () => { const n = new URLSearchParams(q); n.set("m", x.wnr); n.delete("hrc"); go(["t", brand, code], n); } },
             h("span", { class: "mono", style: "font-weight:600", text: matName(x).name }), h("span", { class: "small muted", text: `W.-Nr. ${x.wnr} · ${family(x.family)}` }))));
           matList.hidden = !ms.length;
         }, 180);
@@ -746,13 +774,16 @@
             w ? windowGauge(w)
               : h("span", { class: "small muted", text: "The catalog prints no separate feed window for this tool; the feeds are in the table below." }))),
         h("section", { style: "display:flex;flex-direction:column;gap:10px;max-width:760px" },
-          h("label", { for: "mat", class: "label", text: `Material: ${mname} (W.-Nr. ${wnr}) — change it` }), matInput, matList),
+          h("label", { for: "mat", class: "label", text: `Material: ${mname} (W.-Nr. ${wnr}) — change it` }), matInput, matList,
+          conditionBar(m, hrc, (v) => { const n = new URLSearchParams(q); if (v) n.set("hrc", String(v)); else n.delete("hrc"); go(["t", brand, code], n); })),
         h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px" },
-          h("h2", { text: `Speeds and feeds in ${mname}` }), h("span", { class: "mono muted", text: `${rowsShown.length} rows` })),
+          h("h2", { text: `Speeds and feeds in ${mname}` + (hrc ? `, ${hrc} HRC` : "") }), h("span", { class: "mono muted", text: `${rowsShown.length} rows` })),
         milling ? engagementPanel(target, setEng) : null,
         est ? h("p", { class: "note-est", text: estNote(t.brand, mname, wnr, sp) }) : null,
         sp.length ? h("div", { class: "card tablebox" }, toolTable(rowsShown, milling))
-          : h("p", { class: "card empty", text: `No catalog speeds for this tool in ${mname}: the brand prints none for this tool family and material, or the tool isn't sold in a grade for it.` }));
+          : h("p", { class: "card empty", text: hrc
+            ? `No catalog speeds for this tool in ${mname} hardened to ${hrc} HRC: brands print hardened speeds mostly for CBN, ceramic and hard-milling grades.`
+            : `No catalog speeds for this tool in ${mname}: the brand prints none for this tool family and material, or the tool isn't sold in a grade for it.` }));
     } catch (err) { showError(view, err); }
   }
   function toolTable(rows, milling) {
