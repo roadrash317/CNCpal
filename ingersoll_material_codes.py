@@ -18,21 +18,31 @@ import sys
 
 from cncpal_common import get_supabase, upsert_rows
 from infer_material_codes import fetch_all
-from ingersoll_catalog import CLASSES
+from ingersoll_catalog import CLASSES, CS_CLASSES
 
 BRAND = "Ingersoll"
 SOURCE = "VDI 3323 groups (ISCAR's group list; Ingersoll numbers them the same)"
-CLASS_SOURCE = "Ingersoll Gold-Rush catalog milling guidelines (material classes)"
+CLASS_SOURCE = "Ingersoll Gold-Rush catalog milling guidelines (material classes)"   # incl. Chip Surfer
 CLASS_BASIS = ("Ingersoll's milling guidelines name a material class with example grades; the class is "
                "matched to the VDI 3323 groups (ISCAR numbering) that hold those grades")
 BASIS = ("Ingersoll's 'Material Number' is the VDI 3323 group, numbered 1-41 as ISCAR's (both IMC "
          "brands); the materials are ISCAR's list for that group")
 
 
+def all_classes():
+    """the milling classes, then the solid carbide (Chip Surfer) ones; a name in both maps the same"""
+    out, keys = [], set()
+    for c in CLASSES + CS_CLASSES:
+        if c[0] not in keys:
+            keys.add(c[0])
+            out.append(c)
+    return out
+
+
 def class_links(iscar):
     """material links for the milling-guideline classes: [(ISCAR group, wnr, inferred)] -> material_codes rows"""
     rows, seen = [], set()
-    for key, _, target in CLASSES:
+    for key, _, target in all_classes():
         picks = [(w, f"VDI group {g} (ISCAR list)") for g, w, _ in iscar if g in target.get("groups", [])]
         picks += [(w, "named W.-Nr.") for w in target.get("wnrs", [])]
         for wnr, why in picks:
@@ -57,7 +67,7 @@ def copy_codes(db, dry: bool = False) -> int:
     rows += class_links([(c["code"], c["wnr"], c["inferred"]) for c in iscar])
     groups = [{"brand": BRAND, "scheme": "group", "code": key, "name": f"{key} (milling guidelines class)",
                "tensile_mpa": "", "hardness_hb": "", "hardness_hrc": "", "source": CLASS_SOURCE}
-              for key, _, _ in CLASSES]
+              for key, _, _ in all_classes()]
     groups += [{k: g.get(k) for k in ("scheme", "code", "name", "tensile_mpa", "hardness_hb", "hardness_hrc")}
               | {"brand": BRAND, "source": SOURCE}
               for g in fetch_all(db, "brand_material_groups", "scheme,code,name,tensile_mpa,hardness_hb,hardness_hrc",

@@ -12,6 +12,9 @@ Usage: python load_ingersoll.py Gold-Rush_Unified_Catalog.pdf [--dry-run]
   keyed on named material classes (ingersoll_catalog.parse_named_tables): SFM and feed per insert (stored
   as fz) per series, one row per grade the table ranks for that material (rank in modifiers.grade_rank;
   rank 1 = first choice). Insert types with their own grade group or feed column go in `operation`.
+* cutting_data: the solid carbide milling guidelines, pdf pages 462-470 (ingersoll_catalog.parse_chip_surfer):
+  Chip Surfer round line ball nose / end mills (4 cuts, engagement from the next page), high feed end
+  mills 47A / 48A and 45A, 47Y thread mills (per VDI group and cutting diameter), T-slotter 18T.
 * material_codes / brand_material_groups: ingersoll_material_codes.copy_codes (ISCAR's VDI groups, plus
   the milling classes matched to those groups).
 
@@ -22,7 +25,7 @@ import collections
 import sys
 
 from cncpal_common import CUTTING_DATA_KEY, check_cutting_row, get_supabase, upsert_rows
-from ingersoll_catalog import BRAND, parse_group_tables, parse_named_tables, parse_qwiktwist
+from ingersoll_catalog import BRAND, parse_group_tables, parse_chip_surfer, parse_named_tables, parse_qwiktwist
 from ingersoll_material_codes import copy_codes
 
 SOURCE = "Ingersoll Gold-Rush Unified Catalog"
@@ -34,7 +37,7 @@ def main() -> None:
         raise SystemExit(__doc__)
     dry = "--dry-run" in sys.argv
     rows, warnings = parse_group_tables(args[0], SOURCE)
-    for parse in (parse_named_tables, parse_qwiktwist):
+    for parse in (parse_chip_surfer, parse_named_tables, parse_qwiktwist):
         more_rows, more = parse(args[0], SOURCE)
         rows += more_rows
         warnings += more
