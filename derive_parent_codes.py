@@ -44,6 +44,9 @@ CAST_FALLBACK = {
     "M2.0.C.AQ": ["M2.0.Z.AQ"], "M3.1.C.AQ": ["M3.1.Z.AQ"], "M3.2.C.AQ": ["M3.2.Z.AQ"],
     "P5.0.C.UT": ["P5.0.Z.AN"], "P5.0.C.HT": ["P5.0.Z.HT"], "P5.0.C.PH": ["P5.0.Z.PH"], "P3.0.C.UT": ["P3.0.Z.AN"],
 }
+# condition -> nearest condition the newer tables print instead: beta titanium annealed (S4.3.Z.AN, older
+# solid-tool tables) -> S4.3.Z.AG ("alpha+beta aged, beta annealed or aged", C-2900-29)
+COND_FALLBACK = {"S4.3.Z.AN": ["S4.3.Z.AG"]}
 
 
 def parent(code: str) -> str:
@@ -58,6 +61,7 @@ def wider(code: str) -> List[Tuple[str, str]]:
     if p:
         out.append((p, "parent"))
     out += [(f, "cast") for f in CAST_FALLBACK.get(code, [])]
+    out += [(f, "condition") for f in COND_FALLBACK.get(code, [])]
     for base in [code] + [p] * bool(p):
         m = FULL.match(base)
         if m and m[4] != "NS":
@@ -69,6 +73,7 @@ def wider(code: str) -> List[Tuple[str, str]]:
 
 
 WHY = {"parent": "parent class of {}", "cast": "nearest group the table prints, where it has no row for cast {}",
+       "condition": "group covering this condition, where the table prints no row for {}",
        "ns": "condition not specified, where the table prints no row for {}",
        "bare": "group without process or condition, where the table prints no row for {}"}
 

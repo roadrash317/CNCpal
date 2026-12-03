@@ -91,7 +91,8 @@ def main() -> None:
         print(f"⚠️ no crosswalk for {missing}")
     if dry:
         return
-    db.table("material_codes").delete().eq("brand", BRAND).eq("scheme", "group").eq("method", "crosswalk").execute()
+    db.table("material_codes").delete().eq("brand", BRAND).eq("scheme", "group").eq("method", "crosswalk") \
+        .like("code", "SMG%").execute()      # Niagara's word groups (GRAPHITE ...) come from add_materials.py
     upsert_rows(db, "brand_material_groups", groups, ["brand", "scheme", "code"])
     upsert_rows(db, "material_codes", rows, ["brand", "scheme", "code", "wnr"])
 
