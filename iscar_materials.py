@@ -105,6 +105,61 @@ def parse_iscar_xref(path: str, source: str) -> Tuple[List[Dict], List[Dict], Li
     return list(materials.values()), list(codes.values()), warnings
 
 
+ROW_HEADERS = {"AISI/SAE/": "aisi", "Werkstoff": "wnr", "DIN": "din", "BS": "bs", "AFNOR": "afnor", "SS": "ss",
+               "UNI": "uni", "UNE": "une", "JIS": "jis", "GOST": "gost", "EN": "en"}
+
+
+def parse_iscar_rows(path: str, source: str) -> Tuple[List[Dict], List[Dict], List[str]]:
+    """The newer layout of the designation table (the threading catalog's user guide): one material per
+    row, the group number in the first column, then one column per country's standard (AISI/SAE/UNS,
+    Werkstoff, DIN, BS, AFNOR, SS, UNI, UNE, JIS, GOST, EN). Rows are separated by horizontal rules.
+    It lists materials the column-layout table doesn't (304 as 1.4301, 17-4PH, Inconel 718).
+    Returns (materials, material_codes, warnings) like parse_iscar_xref."""
+    materials: Dict[str, Dict] = {}
+    codes: Dict[Tuple[str, str], Dict] = {}
+    warnings: List[str] = []
+    with pymupdf.open(path) as doc:
+        for page in doc:
+            text = page.get_text()
+            if "Material Group No." not in text or "Werkstoff" not in text or "Euronorm" not in text:
+                continue
+            where = f"page {page.number + 1}"
+            words = page.get_text("words")
+            wk = next(w for w in words if w[4] == "Werkstoff")
+            heads = [(_cx(w), ROW_HEADERS[w[4]]) for w in words
+                     if w[4] in ROW_HEADERS and (abs(w[1] - wk[1]) < 3 or w[4] == "AISI/SAE/")]
+            if len(heads) < 6:
+                warnings.append(f"{where}: column headers not found; skipped")
+                continue
+            group_right = min(w[0] for w in words if w[4] == "AISI/SAE/") - 2
+            rules = _bands(page, wk[3] + 1)
+            for top, bottom in zip(rules, rules[1:]):
+                inside = sorted((w for w in words if top < (w[1] + w[3]) / 2 < bottom), key=lambda w: (round(w[1]), w[0]))
+                group = next((w[4] for w in inside if w[2] <= group_right + 4 and re.fullmatch(r"\d{1,2}", w[4])), None)
+                if not group:
+                    continue
+                cell: Dict[str, str] = {}
+                for w in inside:
+                    if w[2] <= group_right + 4:
+                        continue
+                    field = min(heads, key=lambda h: abs(h[0] - _cx(w)))[1]
+                    cell[field] = (cell.get(field, "") + " " + w[4]).strip()
+                wnrs = [c for c in _cells(cell.get("wnr", "")) if WNR_RE.match(c)]
+                aisi = _cells(cell.get("aisi", ""))
+                names = {"din": "; ".join(_cells(cell.get("din", ""))),
+                         "aisi": "; ".join(a for a in aisi if not UNS_RE.match(a)),
+                         "uns": "; ".join(a for a in aisi if UNS_RE.match(a))}
+                names |= {f: "; ".join(_cells(cell.get(f, ""))) for f in ("afnor", "bs", "en", "jis", "ss", "une", "uni")}
+                for wnr in wnrs:
+                    m = materials.setdefault(wnr, {"wnr": wnr})
+                    for k, v in names.items():
+                        if v and not m.get(k):
+                            m[k] = v
+                    codes.setdefault((group, wnr), {"brand": BRAND, "scheme": SCHEME, "code": group, "wnr": wnr,
+                                                    "note": "", "source": source, "page": page.number + 1})
+    return list(materials.values()), list(codes.values()), warnings
+
+
 # ---------------------------------------------------------------------------
 # "Material Groups" (based on ISO 513 and VDI 3323)
 # ---------------------------------------------------------------------------

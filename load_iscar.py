@@ -1,6 +1,6 @@
 """Load ISCAR materials and cutting data.
 
-Usage: python load_iscar.py catalog.pdf [catalog.pdf ...] [--dry-run]
+Usage: python load_iscar.py catalog.pdf [catalog.pdf ...] [--dry-run] [--materials-only]
 
 Pass the catalogs in order of preference: the same user-guide table is often printed in several
 catalogs (e.g. the turning speeds in both the Turning and the Miniature Parts catalog), and a table
@@ -9,7 +9,10 @@ whose speeds another catalog already gave is kept only from the first one.
 - Materials: ISCAR's material groups and its "Material Designation in Accordance with Selected
   Standards" table (read from the first catalog that has them) go to brand_material_groups and
   material_codes (brand ISCAR, scheme 'group'); their names are added to the existing materials rows
-  without changing other brands' values (load_materials.merge_into_existing).
+  without changing other brands' values (load_materials.merge_into_existing). The newer
+  one-material-per-row layout of the designation table (iscar_materials.parse_iscar_rows, in the
+  threading catalog) adds the materials it lists that the first table doesn't, from every catalog.
+  --materials-only stores just these and leaves the cutting data alone.
 - Cutting data: iscar_catalog.parse_iscar. A catalog's default application comes from its file name
   (milling, holemaking, threading, otherwise turning); the page's chapter tab refines it.
 
@@ -30,7 +33,7 @@ from iscar_tapping import parse_iscar_tapping
 from iscar_grooving import parse_iscar_grooving
 from iscar_superhard import parse_iscar_superhard
 from iscar_guides import parse_iscar_guides
-from iscar_materials import BRAND, parse_iscar_groups, parse_iscar_xref
+from iscar_materials import BRAND, parse_iscar_groups, parse_iscar_rows, parse_iscar_xref
 from load_materials import FIELDS, merge_into_existing
 
 
@@ -45,9 +48,20 @@ def default_application(name: str) -> str:
     return "GENERAL TURNING"
 
 
+def store_materials(db, materials: List[Dict], groups: List[Dict], codes: List[Dict]) -> None:
+    stored = fetch_all(db, "materials", ",".join(["wnr"] + list(FIELDS) + ["names", "search_text"]))
+    merged = merge_into_existing(stored, "iscar", materials)
+    print(f"materials: {len(stored)} stored -> {len(merged)} after adding ISCAR")
+    upsert_rows(db, "materials", merged, ["wnr"])
+    upsert_rows(db, "brand_material_groups", groups, ["brand", "scheme", "code"])
+    # replace ISCAR's catalog codes, so a corrected table doesn't leave old links behind
+    db.table("material_codes").delete().eq("brand", BRAND).eq("inferred", False).execute()
+    upsert_rows(db, "material_codes", codes, ["brand", "scheme", "code", "wnr"])
+
+
 def main() -> None:
     dry = "--dry-run" in sys.argv
-    paths = [a for a in sys.argv[1:] if a != "--dry-run"]
+    paths = [a for a in sys.argv[1:] if not a.startswith("--")]
     if not paths:
         raise SystemExit("Usage: python load_iscar.py catalog.pdf [catalog.pdf ...] [--dry-run]")
 
@@ -64,7 +78,30 @@ def main() -> None:
             break
     if not groups:
         raise SystemExit("No catalog has ISCAR's Material Groups and material designation tables")
+    # the newer one-material-per-row layout of the table (threading catalog) lists more materials
+    # (304 as 1.4301, 17-4PH, Inconel 718, P20); a material it puts in another group keeps both
+    have = {(c["code"], c["wnr"]) for c in codes}
+    by_wnr = {m["wnr"]: m for m in materials}
+    for p in paths:
+        m2, c2, w2 = parse_iscar_rows(p, p.split("/")[-1])
+        added = [c for c in c2 if (c["code"], c["wnr"]) not in have and c["code"] in {g["code"] for g in groups}]
+        have |= {(c["code"], c["wnr"]) for c in added}
+        codes += added
+        for m in m2:
+            cur = by_wnr.setdefault(m["wnr"], {"wnr": m["wnr"]})
+            for k, v in m.items():
+                if v and not cur.get(k):
+                    cur[k] = v
+        if c2:
+            print(f"Row-layout material table in {p.split('/')[-1]}: {len(c2)} links, {len(added)} new")
+        for w in w2:
+            print(f"  ⚠️ {w}")
+    materials = list(by_wnr.values())
     name = {g["code"]: g["name"] for g in groups}
+    if "--materials-only" in sys.argv:
+        if not dry:
+            store_materials(get_supabase(), materials, groups, codes)
+        return
 
     rows: List[Dict] = []
     seen = set()          # (grade, group, application, operation, speeds, feeds) already given by an earlier catalog
@@ -110,14 +147,7 @@ def main() -> None:
         return
 
     db = get_supabase()
-    stored = fetch_all(db, "materials", ",".join(["wnr"] + list(FIELDS) + ["names", "search_text"]))
-    merged = merge_into_existing(stored, "iscar", materials)
-    print(f"materials: {len(stored)} stored -> {len(merged)} after adding ISCAR")
-    upsert_rows(db, "materials", merged, ["wnr"])
-    upsert_rows(db, "brand_material_groups", groups, ["brand", "scheme", "code"])
-    # replace ISCAR's catalog codes, so a corrected table doesn't leave old links behind
-    db.table("material_codes").delete().eq("brand", BRAND).eq("inferred", False).execute()
-    upsert_rows(db, "material_codes", codes, ["brand", "scheme", "code", "wnr"])
+    store_materials(db, materials, groups, codes)
     # ISCAR's rows all come from this loader: replace them, so a table read differently drops its old rows
     db.table("cutting_data").delete().eq("brand", BRAND).execute()
     upsert_rows(db, "cutting_data", rows, CUTTING_DATA_KEY)
