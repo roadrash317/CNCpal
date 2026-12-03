@@ -120,7 +120,7 @@ def build_rows(materials: List[Dict]) -> Tuple[List[Dict], List[Dict]]:
         w = m["wnr"]
         if re.fullmatch(r"[0-3]\.\d{4}", w):
             add(w, w, "wnr", "w.-nr.")
-        elif w.startswith(("UNS ", "NM-")):                     # beta Ti: the app looks a material up by its key
+        elif w.startswith(("UNS ", "NM-", "MMC-")):                     # beta Ti: the app looks a material up by its key
             add(w, w, "key", "key")
         d = {"wnr": w}
         for std in KEYS:
