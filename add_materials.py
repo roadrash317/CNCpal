@@ -17,6 +17,10 @@ N5 / N6, Seco TS1 / TP1, ISCAR / WIDIA / Ingersoll VDI 29 / 30, Ingersoll "Plast
 Materials", Sandvik O7.0.S.UT graphite) and no brand's material list names one. They are keyed "NM-" + the
 ISO 1043 abbreviation (NM-PA6, NM-POM) or a short name (NM-CFRP, NM-GRAPHITE). High-silicon cast aluminium
 (A390, Si 16-18 %) is added for ISCAR / WIDIA / Ingersoll 25 and Seco N3, keyed by UNS number.
+Kennametal / WIDIA N7 ("MMCs (Aluminium-Based Metal Matrix Composites)") and N8 ("Tin Alloys, Cast: ASTM B23,
+Alloys 1, 2, 3, 11", Kennametal Master Catalog 2018 Vol. 1 pp. 365 and 41): particle-reinforced aluminium,
+keyed "MMC-" + matrix / reinforcement / volume %, and the four tin-base babbitts of ASTM B23 by UNS number
+(L13910 alloy 1, L13890 no. 2, L13840 no. 3, L13870 no. 11).
 Their groups come from each brand's printed group description (GROUPS below), written by
 infer_material_codes.py as estimates (method 'crosswalk', source STANDARD_SOURCE).
 
@@ -62,6 +66,11 @@ NONMETALS = [
 ]
 HIGH_SI_AL = [("A13900", "A390.0", "AlSi17Cu4Mg", "hypereutectic cast aluminium, Si 16-18 %"),
               ("A03900", "390.0", "AlSi17Cu4Mg", "hypereutectic cast aluminium (die casting), Si 16-18 %")]
+MMC = [("MMC-A359-SIC-20P", "A359 / SiC / 20p, cast aluminium matrix composite", ["Duralcan F3S.20S", "AlSiC"]),
+       ("MMC-6061-AL2O3-20P", "6061 / Al2O3 / 20p, wrought aluminium matrix composite", ["Duralcan W6A.20A"]),
+       ("MMC-2124-SIC-25P", "2124 / SiC / 25p, wrought aluminium matrix composite", ["2124/SiC/25p"])]
+BABBITT = [("L13910", "1", "Sn 91, Sb 4.5, Cu 4.5"), ("L13890", "2", "Sn 89, Sb 7.5, Cu 3.5"),
+           ("L13840", "3", "Sn 84, Sb 8, Cu 8"), ("L13870", "11", "Sn 87, Sb 6.75, Cu 5.75")]
 
 # brand groups by kind of material, from each brand's printed group description
 _VDI = lambda code: [("ISCAR", "group", code), ("Widia", "group", code), ("Ingersoll", "group", code)]
@@ -77,6 +86,8 @@ GROUPS = {
     "graphite": [("Kennametal", "group", "N6"), ("Widia", "group", "N6"), ("Sandvik Coromant", "MC", "O7.0.S.UT")]
                 + _ALL_NM,
     "hard_rubber": [("Kennametal", "group", "N5"), ("Widia", "group", "N5")] + _VDI("30") + _ALL_NM,
+    "aluminium_mmc": [("Kennametal", "group", "N7"), ("Widia", "group", "N7")],
+    "tin_babbitt": [("Kennametal", "group", "N8"), ("Widia", "group", "N8")],
     "high_si_aluminium": [("Kennametal", "group", "N3"), ("Widia", "group", "N3"), ("Seco Tools", "SMG", "N3"),
                           ("Sandvik Coromant", "MC", "N1.4.C.NS")] + _VDI("25"),
 }
@@ -88,6 +99,8 @@ WHY = {
     "carbon_composite": "CFRP: Kennametal / WIDIA N6 (carbon, graphite composites, CFRP), VDI 29 (fibre plastics)",
     "graphite": "graphite: Kennametal / WIDIA N6, Sandvik O7.0.S.UT (graphite)",
     "hard_rubber": "hard rubber: Kennametal / WIDIA N5 (rubbers), VDI 30 (hard rubber)",
+    "aluminium_mmc": "aluminium-based metal matrix composite: Kennametal / WIDIA N7 (MMCs)",
+    "tin_babbitt": "tin-base babbitt, ASTM B23: Kennametal / WIDIA N8 (tin alloys, cast: ASTM B23 alloys 1, 2, 3, 11)",
     "high_si_aluminium": "cast aluminium, Si > 16 %: Kennametal / WIDIA N3 (high-silicon), Seco N3 (Si > 16 %), "
                          "Sandvik N1.4.C.NS (Si >= 13 %), VDI 25 (Si > 12 %)",
 }
@@ -116,6 +129,11 @@ def entries() -> List[Dict]:
              "note": "beta titanium alloy"} for uns, alloy, trade in BETA_TI]
     out += [{"wnr": f"UNS {uns}", "uns": uns, "alloy": f"{aa} ({alloy})", "trade": aa, "kind": "high_si_aluminium",
              "note": note} for uns, aa, alloy, note in HIGH_SI_AL]
+    out += [{"wnr": key, "alloy": name, "trade": "; ".join(trade), "kind": "aluminium_mmc", "family": "aluminium_mmc",
+             "note": "particle-reinforced aluminium matrix composite"} for key, name, trade in MMC]
+    out += [{"wnr": f"UNS {uns}", "uns": uns, "alloy": f"Tin babbitt, ASTM B23 alloy {no} ({chem})",
+             "trade": f"Babbitt {no}; Tin babbitt {no}; ASTM B23 alloy {no}", "kind": "tin_babbitt", "family": "tin",
+             "note": "tin-base white metal bearing alloy"} for uns, no, chem in BABBITT]
     out += [{"wnr": key, "alloy": name, "trade": "; ".join(trade), "kind": kind, "family": kind,
              "note": "non-metal"} for key, name, kind, trade in NONMETALS]
     return out
