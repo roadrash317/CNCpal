@@ -37,6 +37,8 @@ Then compute the derived layers. Re-run both after loading new cutting data or m
 ```bash
 python infer_material_codes.py   # layer 1: a brand's group for materials its own list leaves out (flagged inferred)
                                  #   (ISCAR's VDI groups vote too; a short hand table, HAND, covers common grades the votes can't place)
+                                 #   Sandvik groups its list leaves out (wrought Al, copper alloys, pure Ti, Fe superalloys, chilled iron)
+                                 #   come from sandvik_crosswalk.py: ISCAR's / Kennametal's matching group plus the alloy designation
 python derive_parent_codes.py    # Sandvik's sub-group 0 rows (M1.0.Z.AQ) for materials listed in a sub-group (304: M1.1.Z.AQ);
                                  #   used only in tables that print no row for the material's own code
 python tool_codes.py             # one searchable row per brand and tool / insert code (search_tools, search_all)
@@ -51,6 +53,7 @@ python machinability.py          # layer 2: machinability % and grade fit %
 - **Grade fit %** (`grade_fit`): for each brand, material group and application, each grade's recommended speed relative to the fastest grade (best = 100). It ranks grades by speed only, not by toughness or cost.
 - Both appear in `material_cutting_data` as `machinability_pct` and `grade_fit_pct`.
 - **Best picks** (`best_picks(wnr, application)`, `best_inserts_for_code(wnr, code)`): each brand's best grades for a material and operation. Within a brand, catalog picks come first: grades its insert list marks `recommended` for the material's ISO group, or the grade its table ranks first (Ingersoll milling). Grade fit and speed come next. Each pick lists the chipbreakers sold in that grade, classed finishing / medium / roughing by their feed window where the brand prints one. Given an insert code or its start (`CNMG 12 04 08`), the second function returns each brand's matching inserts, with the grade picked the same way and its speed in the material. Both run on `material_rows(wnr, application)`, an internal helper.
+- **Hardened condition** (`p_hrc` on `material_overview`, `material_recommendations`, `best_picks`, `best_inserts_for_code`, `tool_speeds`): speeds for a steel or cast iron hardened to that HRC. Brands print hardened material in separate groups chosen by hardness, stored in `hardness_groups`: Sandvik H1.1-H1.4 (50 / 55 / 60 HRC, extra hard), Kennametal / WIDIA H1-H4 (44-48, 48-55, 56-60, > 60), ISCAR / Ingersoll VDI 38 / 39 / 41 and Ingersoll's HRC milling classes. Seco's groups are by kind of steel (H5 quenched and tempered, H7 bearing, H8 tool steel, H11 martensitic stainless): the material's own Seco H group when the hardness is in its range, otherwise the group for its kind of steel, shown as an estimate. Without `p_hrc` (as supplied), a brand's hardened groups are left out when it also lists the material in a soft group (Seco lists 42CrMo4 in P5 and H5). `material_links(wnr, hrc)` is the internal helper all of them read codes through.
 
 ## Web app
 

@@ -23,6 +23,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from cncpal_common import get_supabase, upsert_rows
 from material_family import decode
+import sandvik_crosswalk
 
 TARGETS = {"Sandvik Coromant": "MC", "Kennametal": "group", "Seco Tools": "SMG"}
 # brands whose catalog groups are evidence (votes) but aren't inferred themselves: ISCAR's VDI 3323
@@ -215,6 +216,22 @@ def main() -> None:
         print(f"  inferred: {dict(counts)}")
     listed = {(c["brand"], c["wnr"]) for c in catalog}
     known = {m["wnr"] for m in materials}
+    # Sandvik's codes for whole groups its own list leaves out (wrought Al, copper alloys, pure Ti, iron-based
+    # superalloys, chilled iron), matched by group descriptions; they replace the votes, the hand table wins
+    xwalk = {}
+    for m in materials:
+        w = m["wnr"]
+        if ("Sandvik Coromant", w) in listed:
+            continue
+        p = sandvik_crosswalk.sandvik_code(m, family[w], codes.get(w, {}))
+        if p:
+            xwalk[("Sandvik Coromant", w)] = {
+                "brand": "Sandvik Coromant", "scheme": "MC", "code": p[0], "wnr": w, "note": p[1],
+                "source": sandvik_crosswalk.SOURCE, "page": None, "inferred": True, "method": "crosswalk",
+                "confidence": "medium", "accuracy": None, "evidence": {"basis": p[1]}}
+    rows = [r for r in rows if (r["brand"], r["wnr"]) not in xwalk] + list(xwalk.values())
+    print(f"Sandvik group crosswalk: {len(xwalk)} codes "
+          f"{dict(collections.Counter(r['code'] for r in xwalk.values()).most_common())}")
     hand = {}
     for brand, scheme, code, w, why in HAND:
         if (brand, w) in listed or w not in known:
@@ -233,6 +250,7 @@ def main() -> None:
     for brand, scheme in TARGETS.items():
         db.table("material_codes").delete().eq("inferred", True).eq("brand", brand).eq("scheme", scheme).execute()
     db.table("material_codes").delete().eq("inferred", True).eq("source", HAND_SOURCE).execute()
+    db.table("material_codes").delete().eq("inferred", True).eq("source", sandvik_crosswalk.SOURCE).execute()
     upsert_rows(db, "material_codes", rows, ["brand", "scheme", "code", "wnr"])
     upsert_rows(db, "materials", [m | {"family": family[m["wnr"]]} for m in
                                   fetch_all(db, "materials", "wnr,din_en,aisi_sae,uns,jis,bs,ss,afnor,uni,une,names,search_text")],

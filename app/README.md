@@ -8,6 +8,7 @@ A small web app on the CNCpal database: plain HTML, CSS and JavaScript, no build
 | Material overview (every brand's starting speeds per operation) | `#/m/1.7225` | `search_materials`, `material_overview` |
 | Speeds & feeds (filter by operation, tool diameter, brand, estimates) | `#/m/1.7225/speeds?app=DRILLING&dia=10` | `material_recommendations` |
 | Best picks (each brand's best grades and chipbreakers, one overall pick; or each brand's inserts for a shape and size) | `#/m/1.7225/best?app=MILLING`, `#/m/1.0503/best?code=CNMG 12 04 08&cut=medium` | `best_picks`, `best_inserts_for_code` |
+| Any of the above for hardened material (Condition chips on steels and cast irons) | `#/m/1.7225?hrc=55`, `#/m/1.7225/best?app=MILLING&hrc=60` | the same functions with `p_hrc` |
 | Tool lookup (any tool, any material, catalog feed window) | `#/t/Sandvik Coromant/CNMG 12 04 08-PM?m=1.7225` | `search_tools`, `tool_speeds`, `tool_feed_window` |
 
 Header switches: material names in AISI / EN / W.-Nr. / UNS / JIS, and metric / imperial units (remembered per browser).
