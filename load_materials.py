@@ -14,12 +14,13 @@ from typing import Dict, List
 from cncpal_common import get_supabase, upsert_rows
 from material_xref import parse_kennametal_xref, parse_sandvik_xref, parse_seco_xref
 
-# our column <- (brand, that brand's field), in order of preference
+# our column <- (brand, that brand's field), in order of preference; "standard" holds the names of
+# materials no brand lists (add_materials.py)
 FIELDS = {
     "din_en": [("sandvik", "din_en"), ("kennametal", "en"), ("kennametal", "din"), ("seco", "din"), ("seco", "en"),
-               ("iscar", "en"), ("iscar", "din")],
+               ("iscar", "en"), ("iscar", "din"), ("standard", "en"), ("standard", "alloy")],
     "aisi_sae": [("sandvik", "aisi_sae_astm"), ("kennametal", "aisi"), ("kennametal", "sae"), ("iscar", "aisi")],
-    "uns": [("kennametal", "uns"), ("seco", "uns"), ("iscar", "uns")],
+    "uns": [("kennametal", "uns"), ("seco", "uns"), ("iscar", "uns"), ("standard", "uns")],
     "jis": [("sandvik", "jis"), ("kennametal", "jis"), ("seco", "jis"), ("iscar", "jis")],
     "bs": [("sandvik", "bs"), ("kennametal", "bs"), ("seco", "bs"), ("iscar", "bs")],
     "ss": [("sandvik", "ss"), ("kennametal", "ss"), ("seco", "ss"), ("iscar", "ss")],

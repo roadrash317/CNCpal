@@ -100,12 +100,14 @@
   function family(f) {
     return (f || "").replace(/_/g, " ").replace("stainless ferritic martensitic", "ferritic / martensitic stainless");
   }
+  // materials without a W.-Nr. (ADI, beta titanium) are keyed by their EN designation or UNS number
+  const wnrOf = (m) => (/^[0-3]\.\d{4}$/.test(m.wnr || "") ? m.wnr : "");
   function matName(m) {
-    const by = { aisi: m.aisi_sae, en: m.din_en, wnr: m.wnr, uns: m.uns, jis: m.jis };
+    const by = { aisi: m.aisi_sae, en: m.din_en, wnr: wnrOf(m), uns: m.uns, jis: m.jis };
     if (by[settings.std]) return { name: by[settings.std], label: STD_LABEL[settings.std] };
     if (m.trade_name) return { name: m.trade_name, label: "trade name" };
     if (m.din_en) return { name: m.din_en, label: "EN / DIN" };
-    return { name: m.wnr, label: "W.-Nr." };
+    return { name: m.wnr, label: wnrOf(m) ? "W.-Nr." : "designation" };
   }
 
   async function api(fn, params, offset) {
@@ -353,7 +355,7 @@
     const best = i === 0 ? h("span", { class: "badge", text: "Best match" }) : null;
     if (r.kind === "material") {
       const nm = m ? matName(m) : { name: r.label, label: "" };
-      const aka = m ? ["wnr", "aisi", "en", "uns", "jis"].map((k) => [k, { aisi: m.aisi_sae, en: m.din_en, wnr: m.wnr, uns: m.uns, jis: m.jis }[k]])
+      const aka = m ? ["wnr", "aisi", "en", "uns", "jis"].map((k) => [k, { aisi: m.aisi_sae, en: m.din_en, wnr: wnrOf(m), uns: m.uns, jis: m.jis }[k]])
         .filter(([k, v]) => v && v !== nm.name).map(([k, v]) => `${STD_LABEL[k].split(" ")[0]} ${v}`) : [];
       if (m && m.trade_name && m.trade_name !== nm.name) aka.unshift(m.trade_name);
       if (m) aka.push(family(m.family));
@@ -382,7 +384,7 @@
   }
   function materialHeader(m, sub) {
     const nm = matName(m);
-    const names = [["W.-Nr.", m.wnr], ["AISI / SAE", m.aisi_sae], ["EN / DIN", m.din_en], ["UNS", m.uns], ["JIS", m.jis], ["Trade name", m.trade_name]]
+    const names = [["W.-Nr.", wnrOf(m)], ["AISI / SAE", m.aisi_sae], ["EN / DIN", m.din_en], ["UNS", m.uns], ["JIS", m.jis], ["Trade name", m.trade_name]]
       .filter(([, v]) => v && v !== nm.name);
     return h("section", { class: "card mat-head", "aria-labelledby": "mat" },
       h("div", {},
@@ -755,7 +757,7 @@
           const ms = await api("search_materials", { q: v, max_results: 6 }).catch(() => []);
           if (mine !== mseq) return;
           matList.replaceChildren(...ms.map((x) => h("button", { type: "button", onclick: () => { const n = new URLSearchParams(q); n.set("m", x.wnr); n.delete("hrc"); go(["t", brand, code], n); } },
-            h("span", { class: "mono", style: "font-weight:600", text: matName(x).name }), h("span", { class: "small muted", text: `W.-Nr. ${x.wnr} · ${family(x.family)}` }))));
+            h("span", { class: "mono", style: "font-weight:600", text: matName(x).name }), h("span", { class: "small muted", text: [wnrOf(x) && `W.-Nr. ${x.wnr}`, family(x.family)].filter(Boolean).join(" · ") }))));
           matList.hidden = !ms.length;
         }, 180);
       });

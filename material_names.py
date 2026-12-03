@@ -62,6 +62,11 @@ TRADE_NAMES = {
     "Aluminium 2024": "3.1355", "Aluminium 6082": "3.2315", "Aluminium 5083": "3.3547", "Aluminium 6063": "3.3206",
     "Gray iron GG25": "0.6025", "Ductile iron GGG40": "0.7040", "Ductile iron 65-45-12": "0.7040",
     "Brass CW614N": "2.0401", "Free-machining brass C36000": "2.0401",
+    "ADI 800-10": "EN-GJS-800-10", "ADI 900-8": "EN-GJS-900-8", "ADI 1050-6": "EN-GJS-1050-6",
+    "ADI 1200-3": "EN-GJS-1200-3", "ADI 1400-1": "EN-GJS-1400-1",
+    "Ti-10V-2Fe-3Al": "UNS R56410", "Ti-10-2-3": "UNS R56410", "Ti-15V-3Cr-3Sn-3Al": "UNS R58153",
+    "Ti-15-3": "UNS R58153", "Ti-15-3-3-3": "UNS R58153", "Beta C": "UNS R58640", "Ti-3Al-8V-6Cr-4Zr-4Mo": "UNS R58640",
+    "Beta 21S": "UNS R58210", "Ti-15Mo-3Nb-3Al-0.2Si": "UNS R58210",
 }
 
 
@@ -113,7 +118,10 @@ def build_rows(materials: List[Dict]) -> Tuple[List[Dict], List[Dict]]:
 
     for m in materials:
         w = m["wnr"]
-        add(w, w, "wnr", "w.-nr.")
+        if re.fullmatch(r"[0-3]\.\d{4}", w):
+            add(w, w, "wnr", "w.-nr.")
+        elif w.startswith("UNS "):                     # beta Ti: the app looks a material up by its key
+            add(w, w, "key", "key")
         d = {"wnr": w}
         for std in KEYS:
             cands = _candidates(m, std)

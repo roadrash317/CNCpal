@@ -21,6 +21,8 @@ Sandvik's descriptions, as printed in its tables:
   N3.3.U.UT free-cutting copper alloys, Pb >= 1 %
   S1.0.U.AN / AG iron-based superalloys, annealed / aged    S4.1.Z.UT commercially pure Ti
   H2.0.C.UT chilled cast iron
+Materials keyed by designation (add_materials.py): austempered ductile iron -> K5.1.C.UT (Sandvik's
+"Nodular cast iron: ADI"; derive_parent_codes.py adds K5.1.C.NS), beta titanium -> S4.3.Z.AG.
 Castings and compacted graphite iron (no other brand's group splits them) come from the material's own
 names: a cast designation printed first (GX5CrNi19-10, G-X 6 CrNi 18 9; Kennametal's shifted cells put
 back together) decoded for C, Cr, Ni, Mo, Nb / Ti and Cu (cast_code); EN-GJV / GGV names by tensile
@@ -51,7 +53,7 @@ ISCAR_TEXT = {
 }
 STAINLESS = {"stainless_austenitic", "stainless_ferritic_martensitic", "stainless_duplex"}
 FAMILY_OK = {"N1": {"aluminium"}, "N3": {"copper"}, "S1": {"iron_base_heat_resistant"},
-             "S4": {"titanium"}, "H2": {"white_iron"}, "K4": {"cgi_iron"},
+             "S4": {"titanium"}, "H2": {"white_iron"}, "K4": {"cgi_iron"}, "K5": {"nodular_iron"},
              "M1": STAINLESS, "M2": STAINLESS, "M3": STAINLESS, "P5": STAINLESS | {"iron_base_heat_resistant"},
              "P3": STAINLESS | {"high_alloy", "iron_base_heat_resistant"}}
 
@@ -183,6 +185,7 @@ def cgi_code(m: Dict) -> Optional[Tuple[str, str]]:
 def sandvik_code(m: Dict, family: str, groups: Dict[str, Set[str]]) -> Optional[Tuple[str, str]]:
     """(Sandvik MC code, why) for a material, or None. groups: brand -> its catalog codes (not inferred)."""
     t = text(m)
+    std = json.dumps((m.get("names") or {}).get("standard") or {})   # add_materials.py (Kennametal prints "(Beta)" for Ti-6Al-4V)
     iscar = {FROM_ISCAR[g] for g in groups.get("ISCAR", ()) if g in FROM_ISCAR}
     iscar_g = sorted(g for g in groups.get("ISCAR", ()) if g in FROM_ISCAR)
     code = why = None
@@ -205,6 +208,10 @@ def sandvik_code(m: Dict, family: str, groups: Dict[str, Set[str]]) -> Optional[
             code, why = "N3.2.C.UT", "brass (CuZn)"
         else:
             code, why = "N3.1.U.UT", "copper or bronze, non-leaded"
+    elif not iscar and family == "nodular_iron" and re.search(r"\bADI\b|austempered|ausferritic", std, re.I):
+        code, why = "K5.1.C.UT", "austempered ductile iron (ADI)"
+    elif not iscar and family == "titanium" and re.search(r"\bbeta\b", std, re.I):
+        code, why = "S4.3.Z.AG", "beta titanium alloy (Sandvik: alpha+beta aged, beta annealed or aged)"
     elif not iscar and family == "cgi_iron":
         code, why = cgi_code(m)
     elif not iscar and cast_code(m, family):

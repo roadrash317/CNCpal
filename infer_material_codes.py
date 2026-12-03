@@ -97,6 +97,12 @@ HAND = [
     ("ISCAR", "group", "26", "2.0401", "CuZn39Pb3 leaded brass: ISCAR group 26, copper alloys > 1% Pb, free cutting"),
     ("ISCAR", "group", "26", "2.0402", "CuZn40Pb2 leaded brass: ISCAR group 26, copper alloys > 1% Pb, free cutting"),
     ("ISCAR", "group", "14", "1.4548", "17-4PH (X5CrNiCuNb17-4-4): ISCAR lists 17-4PH 1.4542 in group 14"),
+    # Kennametal's K3 group: "High-Strength Ductile Irons and Austempered Ductile Iron (ADI)"
+    ("Kennametal", "group", "K3", "EN-GJS-800-10", "ADI (EN-GJS-800-10): Kennametal K3, high-strength ductile and austempered ductile iron (ADI)"),
+    ("Kennametal", "group", "K3", "EN-GJS-900-8", "ADI (EN-GJS-900-8): Kennametal K3, high-strength ductile and austempered ductile iron (ADI)"),
+    ("Kennametal", "group", "K3", "EN-GJS-1050-6", "ADI (EN-GJS-1050-6): Kennametal K3, high-strength ductile and austempered ductile iron (ADI)"),
+    ("Kennametal", "group", "K3", "EN-GJS-1200-3", "ADI (EN-GJS-1200-3): Kennametal K3, high-strength ductile and austempered ductile iron (ADI)"),
+    ("Kennametal", "group", "K3", "EN-GJS-1400-1", "ADI (EN-GJS-1400-1): Kennametal K3, high-strength ductile and austempered ductile iron (ADI)"),
 ]
 
 
