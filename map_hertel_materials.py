@@ -42,7 +42,8 @@ MAP = {
     "Malleable Cast Iron, Ferritic": {"iscar": ["19"]},
     "Malleable Cast Iron, Pearlitic": {"iscar": ["20"]},
     "Aluminum Wrought Alloys, Non-Hardened": {"iscar": ["21", "22"]},
-    "Copper & Copper Alloys (Bronze, Brass), Brass": {"iscar": ["27"]},
+    # brass, and the leaded (free-cutting) brasses ISCAR files under group 26 with some bronzes
+    "Copper & Copper Alloys (Bronze, Brass), Brass": {"iscar": ["27"], "iscar_names": (["26"], r"\bg?-?cuzn")},
     # tin and aluminium bronzes (CuSn, CuAl); ISCAR spreads them over groups 26 and 28
     "Copper & Copper Alloys (Bronze, Brass), Bronze": {"names": r"\b(?:g-?)?cu(?:sn|al)"},
     # unalloyed coppers (W.-Nr. 2.00xx); ISCAR's group 28 also holds bronzes
@@ -61,7 +62,8 @@ def main() -> None:
     db = get_supabase()
     used = sorted({r["material_code"] for r in fetch_all(db, "cutting_data", "material_code", brand=BRAND)})
     iscar = collections.defaultdict(set)
-    for c in fetch_all(db, "material_codes", "code,wnr", brand="ISCAR", inferred=False):
+    # ISCAR's catalog list, plus the few grades infer_material_codes.HAND places in ISCAR's groups
+    for c in fetch_all(db, "material_codes", "code,wnr", brand="ISCAR"):
         iscar[c["code"]].add(c["wnr"])
     materials = fetch_all(db, "materials", "wnr,search_text")
     rows, missing = [], [c for c in used if c not in MAP]
@@ -71,6 +73,11 @@ def main() -> None:
             continue
         if "iscar" in rule:
             found = {w: f"ISCAR group {g}" for g in rule["iscar"] for w in iscar.get(g, ())}
+            if "iscar_names" in rule:
+                groups, pattern = rule["iscar_names"]
+                text = {m["wnr"]: m["search_text"] for m in materials}
+                found |= {w: f"ISCAR group {g}, name match" for g in groups for w in iscar.get(g, ())
+                          if re.search(pattern, text.get(w, ""))}
         elif "wnrs" in rule:
             known = {m["wnr"] for m in materials}
             found = {w: "named alloy" for w in rule["wnrs"] if w in known}

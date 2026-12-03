@@ -25,6 +25,9 @@ from cncpal_common import get_supabase, upsert_rows
 from material_family import decode
 
 TARGETS = {"Sandvik Coromant": "MC", "Kennametal": "group", "Seco Tools": "SMG"}
+# brands whose catalog groups are evidence (votes) but aren't inferred themselves: ISCAR's VDI 3323
+# groups split materials by condition and hardness like the target brands' groups do
+SOURCES = {"ISCAR": "group"}
 
 
 # A stable sort key per table: without ORDER BY, Postgres may return pages in a different order on
@@ -62,6 +65,38 @@ SIBLINGS = {
     "1.4580": "1.4401",                          # 316Cb -> 316
     "1.4432": "1.4436", "1.4435": "1.4436",      # 316L, 2.5-3 % Mo -> 316, 2.5-3 % Mo
 }
+
+
+# Common grades the votes can't place (the brand lists no near grade, or the votes split). Each code is
+# chosen from the brand's own catalog: its group descriptions and reference materials, or the group it
+# gives a near-identical grade. Stored as estimates (method 'crosswalk', source HAND_SOURCE), and only
+# where the brand doesn't list the material itself.
+HAND_SOURCE = "hand table (catalog group descriptions)"
+HAND = [
+    # Seco: group descriptions, "Workpiece materials - Classification" (Seco turning catalog 2026)
+    ("Seco Tools", "SMG", "P5", "1.2311", "P20 (40CrMnMo7): Seco lists low-alloy tool steels 1.2330, 1.2542, 1.2714 as P5 (quench & temper steels)"),
+    ("Seco Tools", "SMG", "P5", "1.2738", "P20+Ni (40CrMnNiMo8-6-4): as P20; Seco lists low-alloy tool steels as P5"),
+    ("Seco Tools", "SMG", "P11", "1.4057", "431 (X17CrNi16-2): martensitic stainless; Seco lists 410 and 420 (1.4006, 1.4021) as P11"),
+    ("Seco Tools", "SMG", "P12", "1.4548", "17-4PH (X5CrNiCuNb17-4-4): Seco lists 17-4PH 1.4542 as P12, precipitation-hardening stainless"),
+    ("Seco Tools", "SMG", "K1", "0.6025", "GG25 (EN-GJL-250): Seco's reference material for K1, grey cast irons"),
+    ("Seco Tools", "SMG", "K1", "0.6020", "GG20 (EN-GJL-200): grey cast iron, K1 (reference EN-GJL-250)"),
+    ("Seco Tools", "SMG", "K1", "0.6030", "GG30 (EN-GJL-300): grey cast iron, K1 (reference EN-GJL-250)"),
+    ("Seco Tools", "SMG", "K1", "0.6015", "GG15 (EN-GJL-150): grey cast iron, K1 (reference EN-GJL-250)"),
+    ("Seco Tools", "SMG", "S12", "3.7165", "Ti-6Al-4V: Seco's reference material for S12, medium-alloyed (alpha+beta) titanium"),
+    # Sandvik: MC descriptions in the cutting-data tables (Sandvik turning tools C-2900-27)
+    ("Sandvik Coromant", "MC", "P2.1.Z.AN", "1.6582", "4340 (34CrNiMo6): low-alloy steel, non-hardened; Sandvik lists 4140 (1.7225) as P2.1.Z.AN"),
+    ("Sandvik Coromant", "MC", "P5.0.Z.AN", "1.4021", "420 (X20Cr13): ferritic/martensitic stainless, non-hardened (P5.0.Z.AN)"),
+    ("Sandvik Coromant", "MC", "P5.0.Z.AN", "1.4057", "431 (X17CrNi16-2): ferritic/martensitic stainless, non-hardened (P5.0.Z.AN)"),
+    ("Sandvik Coromant", "MC", "M3.2.Z.AQ", "1.4462", "2205 duplex: Sandvik's duplex group for weldable grades, C < 0.05% (M3.2.Z.AQ)"),
+    ("Sandvik Coromant", "MC", "M3.2.Z.AQ", "1.4410", "2507 super duplex: duplex, weldable, C < 0.05% (M3.2.Z.AQ)"),
+    ("Sandvik Coromant", "MC", "M3.2.Z.AQ", "1.4362", "2304 lean duplex: duplex, weldable, C < 0.05% (M3.2.Z.AQ)"),
+    ("Sandvik Coromant", "MC", "M3.2.Z.AQ", "1.4460", "329 duplex (X3CrNiMoN27-5-2): duplex, C < 0.05% (M3.2.Z.AQ)"),
+    ("Sandvik Coromant", "MC", "M3.2.Z.AQ", "1.4501", "Zeron 100 super duplex: duplex, weldable, C < 0.05% (M3.2.Z.AQ)"),
+    # ISCAR: material group names (Materials and Grades user guide)
+    ("ISCAR", "group", "26", "2.0401", "CuZn39Pb3 leaded brass: ISCAR group 26, copper alloys > 1% Pb, free cutting"),
+    ("ISCAR", "group", "26", "2.0402", "CuZn40Pb2 leaded brass: ISCAR group 26, copper alloys > 1% Pb, free cutting"),
+    ("ISCAR", "group", "14", "1.4548", "17-4PH (X5CrNiCuNb17-4-4): ISCAR lists 17-4PH 1.4542 in group 14"),
+]
 
 
 class Inference:
@@ -150,7 +185,7 @@ def main() -> None:
     family = {m["wnr"]: decode(m)["family"] for m in materials}
     codes: Dict[str, Dict[str, Set[str]]] = collections.defaultdict(lambda: collections.defaultdict(set))
     for c in catalog:
-        if TARGETS.get(c["brand"]) == c["scheme"]:
+        if TARGETS.get(c["brand"], SOURCES.get(c["brand"])) == c["scheme"]:
             codes[c["wnr"]][c["brand"]].add(c["code"])
     inf = Inference(codes, family)
     sib_acc, sib_n = inf.sibling_accuracy()
@@ -176,6 +211,17 @@ def main() -> None:
                          "page": None, "inferred": True, "method": method, "confidence": tier,
                          "accuracy": round(acc[(method, tier)], 3), "evidence": evidence})
         print(f"  inferred: {dict(counts)}")
+    listed = {(c["brand"], c["wnr"]) for c in catalog}
+    known = {m["wnr"] for m in materials}
+    hand = {}
+    for brand, scheme, code, w, why in HAND:
+        if (brand, w) in listed or w not in known:
+            continue
+        hand[(brand, w)] = {"brand": brand, "scheme": scheme, "code": code, "wnr": w, "note": why, "source": HAND_SOURCE,
+                            "page": None, "inferred": True, "method": "crosswalk", "confidence": "medium",
+                            "accuracy": None, "evidence": {"basis": why}}
+    rows = [r for r in rows if (r["brand"], r["wnr"]) not in hand] + list(hand.values())
+    print(f"hand table: {len(hand)} codes")
     print(f"{len(rows)} inferred codes; families: {dict(collections.Counter(family.values()).most_common(6))} ...")
     if dry:
         return
@@ -184,6 +230,7 @@ def main() -> None:
     # load_widia.py, Seco's old-SMG crosswalk from map_old_smg.py) stay
     for brand, scheme in TARGETS.items():
         db.table("material_codes").delete().eq("inferred", True).eq("brand", brand).eq("scheme", scheme).execute()
+    db.table("material_codes").delete().eq("inferred", True).eq("source", HAND_SOURCE).execute()
     upsert_rows(db, "material_codes", rows, ["brand", "scheme", "code", "wnr"])
     upsert_rows(db, "materials", [m | {"family": family[m["wnr"]]} for m in
                                   fetch_all(db, "materials", "wnr,din_en,aisi_sae,uns,jis,bs,ss,afnor,uni,une,names,search_text")],

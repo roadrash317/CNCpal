@@ -55,9 +55,13 @@
   };
   const estNote = (brand, mname, wnr, rows) => {
     const b = brandShort(brand), base = BASE_GRADE[wnr];
-    if (base && rows.filter((r) => r.code_inferred).every((r) => r.code_method === "crosswalk"))
+    const crosswalk = rows.filter((r) => r.code_inferred).every((r) => r.code_method === "crosswalk");
+    if (base && crosswalk)
       return `${b}'s catalog doesn't list ${mname} by name; CNCpal uses the group of ${base[0]} (W.-Nr. ${base[1]}), ` +
         `which ${b} does list: low-carbon and stabilized variants cut alike. Treat these numbers as a starting point.`;
+    if (crosswalk)
+      return `${b}'s catalog doesn't list ${mname} by name; CNCpal matched it to one of the brand's groups from the brand's own ` +
+        "group descriptions and related grades. Treat these numbers as a starting point.";
     return `${b}'s catalog doesn't list ${mname} by name; CNCpal placed it in one of the brand's groups from the other brands' groups. Treat these numbers as a starting point.`;
   };
   const STD_LABEL = { aisi: "AISI / SAE", en: "EN / DIN", wnr: "W.-Nr.", uns: "UNS", jis: "JIS" };
