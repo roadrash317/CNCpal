@@ -25,6 +25,7 @@ from typing import Dict, List, Optional, Set, Tuple
 from cncpal_common import get_supabase, upsert_rows
 from material_family import decode
 import sandvik_crosswalk
+from add_materials import STANDARD_SOURCE, standard_codes
 from family_codes import SECO_SOURCE, sandvik_family_code, seco_code, seco_family_code
 
 TARGETS = {"Sandvik Coromant": "MC", "Kennametal": "group", "Seco Tools": "SMG"}
@@ -292,6 +293,11 @@ def main() -> None:
                              "method": "family", "confidence": "medium", "accuracy": acc,
                              "evidence": {"basis": p[1], "family": dec[w]["family"]}})
         print(f"{brand} family rule: {hit} of {n} listed materials right; {sum(added.values())} codes {dict(added)}")
+    # materials no brand lists (non-metals, high-silicon cast aluminium): groups by printed description
+    std = standard_codes(materials, listed)
+    std_keys = {(r["brand"], r["wnr"]) for r in std}
+    rows = [r for r in rows if (r["brand"], r["wnr"]) not in std_keys] + std
+    print(f"standard materials: {len(std)} codes {dict(collections.Counter(r['brand'] for r in std))}")
     print(f"{len(rows)} inferred codes; families: {dict(collections.Counter(family.values()).most_common(6))} ...")
     if dry:
         return
@@ -302,6 +308,7 @@ def main() -> None:
         db.table("material_codes").delete().eq("inferred", True).eq("brand", brand).eq("scheme", scheme).execute()
     db.table("material_codes").delete().eq("inferred", True).eq("source", HAND_SOURCE).execute()
     db.table("material_codes").delete().eq("inferred", True).eq("source", sandvik_crosswalk.SOURCE).execute()
+    db.table("material_codes").delete().eq("inferred", True).eq("source", STANDARD_SOURCE).execute()
     upsert_rows(db, "material_codes", rows, ["brand", "scheme", "code", "wnr"])
     upsert_rows(db, "materials", [m | {"family": family[m["wnr"]]} for m in
                                   fetch_all(db, "materials", "wnr,din_en,aisi_sae,uns,jis,bs,ss,afnor,uni,une,names,search_text")],

@@ -111,7 +111,7 @@
   function family(f) {
     return (f || "").replace(/_/g, " ").replace("stainless ferritic martensitic", "ferritic / martensitic stainless");
   }
-  // materials without a W.-Nr. (ADI, beta titanium) are keyed by their EN designation or UNS number
+  // materials without a W.-Nr. are keyed by their EN designation (ADI), UNS number (beta Ti, A390) or NM- name (non-metals)
   const wnrOf = (m) => (/^[0-3]\.\d{4}$/.test(m.wnr || "") ? m.wnr : "");
   function matName(m) {
     const by = { aisi: m.aisi_sae, en: m.din_en, wnr: wnrOf(m), uns: m.uns, jis: m.jis };

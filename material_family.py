@@ -203,6 +203,9 @@ def decode_wnr(wnr: str) -> Optional[Dict]:
 def decode(material: Dict) -> Dict:
     """material: a merged `materials` row (din_en, uns, aisi_sae, names{brand: {...}})."""
     names = material.get("names", {})
+    std_family = (names.get("standard") or {}).get("family")
+    if std_family:                  # non-metals (add_materials.py): no number or name to decode
+        return {"family": std_family, "decoded_from": "standard"}
     base = decode_wnr(material.get("wnr", ""))
     if base:
         # refine within the number's family using the name's chemistry, never across families
