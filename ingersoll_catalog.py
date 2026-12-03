@@ -919,3 +919,136 @@ def parse_chip_surfer(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                             rows.append(_cs_row(key, "18T", "Ingersoll Chip Surfer T-slotter (18T)", op, (None, None),
                                                 _range(vc), _range(fz), {"series": "18T"}, source, n, label))
     return rows, warnings
+
+
+# ---- ICTC solid carbide milling catalog (CAT-033): PrimoLine end mills ----
+# Operating guidelines on pdf pages 16, 28 (PrimoLine for aluminum: rows per cutting diameter) and
+# 40-42, 60 (PrimoSS-V / PrimoSS-H for stainless steel: rows per material type, a column per diameter,
+# each feed cell merged over two material rows). Grades from the series pages (IN05S, IN2205).
+ICTC_CLASSES = [
+    # (key, pattern on the type + trade name examples, W.-Nr. of the printed examples)
+    ("Stainless steel, 416 / 303 / 430F", r"\b416\b|\b303\b|430F", {"wnrs": ["1.4005", "1.4305", "1.4104"]}),
+    ("Stainless steel, 420 / 304 / 316 / 440C", r"\b420\b|\b304\b|\b316\b|440C",
+     {"wnrs": ["1.4021", "1.4301", "1.4401", "1.4125"]}),
+    ("Stainless steel, PH (15-5, 17-4)", r"15-5|17-4", {"wnrs": ["1.4545", "1.4542"]}),
+    ("Stainless steel, duplex (2205, 329)", r"Duplex|2205", {"wnrs": ["1.4462", "1.4460"]}),
+]
+ICTC_CHIP_THIN = "chip thinning is included in the fz above, especially when Ae ≤ .25xD"
+ICTC_PAGES = {
+    # page: (header text that must be on the page, grade, family, [(operation, engagement modifiers)])
+    16: ("Ae > 0.4xD", "IN05S", "Ingersoll PrimoLine for aluminum, roughing (P3N2R)", [
+        ("slotting (Ap 1xD)", {"ap_x_dc": 1.0, "ae_x_dc": 1.0}),
+        ("slotting (Ap 1.5-2xD)", {"ap_x_dc": 2.0, "ae_x_dc": 1.0,
+                                   "catalog_note": "Ap ≤ 1.5xD for tools .375\" DC or less"}),
+        ("shoulder milling (Ae ≤ 0.4xD)", {"ap_x_dc": 2.0, "ae_x_dc": 0.4, "catalog_note": ICTC_CHIP_THIN}),
+        ("shoulder milling (Ae > 0.4xD)", {"ap_x_dc": 2.0, "catalog_note": "Ae > 0.4xD; " + ICTC_CHIP_THIN}),
+    ]),
+    28: ("Ae ≤ 0.02xD", "IN05S", "Ingersoll PrimoLine for aluminum, finishing (P3N1F, P3N2F)", [
+        ("finish shoulder milling", {"ap_x_dc": 7.0, "ae_x_dc": 0.02, "catalog_note": ICTC_CHIP_THIN}),
+    ]),
+    40: ("Ap = 1xD~1.5xD", "IN2205", "Ingersoll PrimoSS-V for stainless steel (P4M1V, P4M2V)", [
+        ("slotting", {"ap_x_dc": 1.5, "ae_x_dc": 1.0, "ap_note": "Ap 1xD-1.5xD"}),
+    ]),
+    41: ("Ae = .3xD~.4xD", "IN2205", "Ingersoll PrimoSS-V for stainless steel (P4M1V, P4M2V)", [
+        ("shoulder milling", {"ap_x_dc": 1.5, "ae_x_dc": 0.4, "ae_note": "Ae .3xD-.4xD"}),
+    ]),
+    42: ("Ae = .05xD~.15xD", "IN2205", "Ingersoll PrimoSS-V for stainless steel (P4M1V, P4M2V)", [
+        ("HEM / finish milling", {"ap_x_dc": 2.0, "ae_x_dc": 0.15, "ae_note": "Ae .05xD-.15xD",
+                                  "catalog_note": "as Ap increases to 2xD and for finishing use the low fz; "
+                                                  "when Ae < .10xD use the high speed"}),
+    ]),
+    60: ("Ae = .05xD~.15xD", "IN2205", "Ingersoll PrimoSS-H for stainless steel (P5M1H, P6M1H, P5M2H, P6M2H)", [
+        ("HEM / trochoidal milling", {"ap_x_dc": 2.0, "ae_x_dc": 0.15, "ae_note": "Ae .05xD-.15xD",
+                                      "catalog_note": "as Ap increases to 4xD use the low fz; "
+                                                      "when Ae < .10xD use the high speed"}),
+    ]),
+}
+DC_RE = re.compile(r"^(?:\.\d{3}|1\.00)$")
+SFM_RANGE_RE = re.compile(r"^\d{3,4}[–-]\d{3,4}$")
+
+
+def ictc_class(text: str) -> Optional[str]:
+    return next((k for k, pat, _ in ICTC_CLASSES if re.search(pat, text, re.I)), None)
+
+
+def parse_ictc(path: str, source: str) -> Tuple[List[Dict], List[str]]:
+    rows: List[Dict] = []
+    warnings: List[str] = []
+    with pymupdf.open(path) as doc:
+        for n, (must, grade, family, ops) in ICTC_PAGES.items():
+            page = doc[n - 1]
+            text = page.get_text()
+            if must not in text or "Operating Guidelines" not in text:
+                warnings.append(f"ICTC page {n}: not the expected guidelines table ({must!r}); skipped")
+                continue
+            words = page.get_text("words")
+            series = family.split("(")[-1].rstrip(")")
+
+            def add(key, label, dc, vc, fz, op, mods):
+                r = _cs_row(key, grade, family, op, (dc, dc), vc, fz,
+                            dict(mods) | {"series": series, "grade_note": "grade from the series page"},
+                            source, n, label)
+                r["iso_group"] = "N" if key == "Aluminum" else "M"
+                rows.append(r)
+
+            if n in (16, 28):        # one material (aluminum alloys), a row per cutting diameter
+                sfm = next((w for w in words if SFM_RANGE_RE.match(w[4])), None)
+                label = " ".join(w[4] for w in sorted(words, key=lambda w: (round(w[1]), w[0]))
+                                 if 120 < w[0] < (sfm[0] if sfm else 0) and re.match(r"Alum|alloys|7075|6061", w[4]))
+                dc_head = next((w for w in words if w[4] == "DC"), None)
+                if not sfm or "Alumin" not in label or not dc_head:
+                    warnings.append(f"ICTC page {n}: speed, material or DC column not found; skipped")
+                    continue
+                for dcw in (w for w in words if DC_RE.match(w[4]) and abs(w[0] - dc_head[0]) < 15
+                            and w[1] > dc_head[3]):
+                    yc = (dcw[1] + dcw[3]) / 2
+                    vals = [c[1] for c in _chunks([w for w in words if w[0] > dcw[2] + 10
+                                                   and abs((w[1] + w[3]) / 2 - yc) < 6])]
+                    if len(vals) != len(ops):
+                        warnings.append(f"ICTC page {n}: DC {dcw[4]}: {len(vals)} feeds, not {len(ops)}; skipped")
+                        continue
+                    for (op, mods), v in zip(ops, vals):
+                        add("Aluminum", "Aluminum alloys (7075, 6061)", float(dcw[4]), _range(sfm[4]), _range(v),
+                            op, mods)
+                continue
+            # stainless pages: diameters across, materials down, feed cells merged over two materials
+            head = next((ln for ln in _words_lines(words) if sum(bool(DC_RE.match(w[4])) for w in ln) >= 8), None)
+            if not head:
+                warnings.append(f"ICTC page {n}: no diameter header; skipped")
+                continue
+            dcs = [((w[0] + w[2]) / 2, float(w[4])) for w in head if DC_RE.match(w[4])]
+            y_head = max(w[3] for w in head if DC_RE.match(w[4]))     # (the side tab text joins the line)
+            feeds = []                       # [(y centre, [range per diameter])]
+            starts = sorted((w for w in words if w[1] > y_head and w[0] > 270 and re.fullmatch(r"\.\d{4}[–-]", w[4])),
+                            key=lambda w: w[1])
+            for y, grp in itertools.groupby(starts, key=lambda w: round(w[1])):
+                cells = []
+                for w in sorted(grp, key=lambda w: w[0]):
+                    end = next((e for e in words if 0 < e[1] - w[1] < 16 and abs(e[0] - w[0]) < 4
+                                and re.fullmatch(r"\.\d{4}", e[4])), None)
+                    cells.append(((w[0] + w[2]) / 2, _range(w[4] + (end[4] if end else ""))))
+                feeds.append((y + 6, cells))
+            sfms = sorted((w for w in words if w[1] > y_head and 225 < w[0] < 270 and SFM_RANGE_RE.match(w[4])),
+                          key=lambda w: w[1])
+            for i, s in enumerate(sfms):
+                y = (s[1] + s[3]) / 2
+                lo = (sfms[i - 1][3] + s[1]) / 2 if i else y_head
+                hi = (s[3] + sfms[i + 1][1]) / 2 if i + 1 < len(sfms) else y + 22
+                cell = sorted((w for w in words if lo < (w[1] + w[3]) / 2 < hi and 120 < w[0] < 225),
+                              key=lambda w: (round(w[1]), w[0]))
+                label = " ".join([w[4] for w in cell if w[0] < 185] + [w[4] for w in cell if w[0] >= 185])
+                key = ictc_class(label)
+                if not key:
+                    warnings.append(f"ICTC page {n}: material {label!r} not a known class; skipped")
+                    continue
+                fy, cells = min(feeds, key=lambda f: abs(f[0] - y))
+                if len(cells) != len(dcs):
+                    warnings.append(f"ICTC page {n}: {key}: {len(cells)} feeds for {len(dcs)} diameters; skipped")
+                    continue
+                for (x, d), (cx, fz) in zip(dcs, cells):
+                    if abs(x - cx) > 12 or not fz:
+                        warnings.append(f"ICTC page {n}: {key} DC {d}: feed cell not under its column; skipped")
+                        continue
+                    for op, mods in ops:
+                        add(key, label, d, _range(s[4]), fz, op, mods)
+    return rows, warnings

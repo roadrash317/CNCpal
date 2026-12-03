@@ -1,6 +1,6 @@
 """Load Ingersoll Cutting Tools speeds and feeds.
 
-Usage: python load_ingersoll.py Gold-Rush_Unified_Catalog.pdf [--dry-run]
+Usage: python load_ingersoll.py Gold-Rush_Unified_Catalog.pdf [CAT-033-ICTC-Solid-Carbide-Milling-Catalog.pdf] [--dry-run]
 
 * cutting_data: the hole-making operating guidelines keyed on VDI 3323 material groups
   (ingersoll_catalog.parse_group_tables: center drills 45Z, Spot-In FAK / Y, DR solid carbide drills,
@@ -15,30 +15,41 @@ Usage: python load_ingersoll.py Gold-Rush_Unified_Catalog.pdf [--dry-run]
 * cutting_data: the solid carbide milling guidelines, pdf pages 462-470 (ingersoll_catalog.parse_chip_surfer):
   Chip Surfer round line ball nose / end mills (4 cuts, engagement from the next page), high feed end
   mills 47A / 48A and 45A, 47Y thread mills (per VDI group and cutting diameter), T-slotter 18T.
+* cutting_data: the ICTC solid carbide milling catalog (CAT-033), when given (ingersoll_catalog.parse_ictc):
+  PrimoLine end mills for aluminum (P3N2R roughing, P3N1F / P3N2F finishing; grade IN05S) and for stainless
+  steel (PrimoSS-V P4M1V / P4M2V, PrimoSS-H P5M / P6M; grade IN2205), SFM and fz per cutting diameter for
+  slotting, shoulder, finishing and HEM cuts. Leave it out and those rows are dropped (the loader replaces all
+  Ingersoll rows).
 * material_codes / brand_material_groups: ingersoll_material_codes.copy_codes (ISCAR's VDI groups, plus
   the milling classes matched to those groups).
 
-The catalog: https://www.ingersoll-imc.com/catalogs ("Gold-Rush Unified Catalog"). Then run
+The catalogs: https://www.ingersoll-imc.com/catalogs ("Gold-Rush Unified Catalog", "ICTC Solid Carbide
+Milling Catalog"). Then run
 machinability.py.
 """
 import collections
 import sys
 
 from cncpal_common import CUTTING_DATA_KEY, check_cutting_row, get_supabase, upsert_rows
-from ingersoll_catalog import BRAND, parse_group_tables, parse_chip_surfer, parse_named_tables, parse_qwiktwist
+from ingersoll_catalog import BRAND, parse_group_tables, parse_chip_surfer, parse_ictc, parse_named_tables, parse_qwiktwist
 from ingersoll_material_codes import copy_codes
 
 SOURCE = "Ingersoll Gold-Rush Unified Catalog"
+ICTC_SOURCE = "Ingersoll ICTC Solid Carbide Milling Catalog (CAT-033)"
 
 
 def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(args) != 1:
+    if len(args) not in (1, 2):
         raise SystemExit(__doc__)
     dry = "--dry-run" in sys.argv
     rows, warnings = parse_group_tables(args[0], SOURCE)
     for parse in (parse_chip_surfer, parse_named_tables, parse_qwiktwist):
         more_rows, more = parse(args[0], SOURCE)
+        rows += more_rows
+        warnings += more
+    if len(args) == 2:
+        more_rows, more = parse_ictc(args[1], ICTC_SOURCE)
         rows += more_rows
         warnings += more
     for w in warnings:
