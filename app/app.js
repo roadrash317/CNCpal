@@ -218,8 +218,8 @@
   function feedCell(r, R) {
     const ft = R.feedType(r) === "hex" ? "fz" : R.feedType(r);
     const fs = (r._feeds || R.feeds(r)).filter((x) => x != null).map((x) => feed(x, ft));
-    if (!fs.length) return h("td", { class: "mono nowrap", text: "—" });
-    return h("td", { class: "nowrap" }, h("div", { class: "mono", text: `${ft} ${fs.join(" · ")} ${feedUnit(ft)}` }),
+    if (!fs.length) return h("td", { class: "mono nowrap c-feed", "data-label": "Feed", text: "—" });
+    return h("td", { class: "nowrap c-feed", "data-label": "Feed" }, h("div", { class: "mono", text: `${ft} ${fs.join(" · ")} ${feedUnit(ft)}` }),
       r._calc ? h("div", { class: "calc", title: r._calc, text: "calculated" }) : null,
       r._calc && R.feedType(r) !== "hex" ? h("div", { class: "small muted mono", text: `printed ${r._printedFeeds.filter((x) => x != null).map((x) => feed(x, ft)).join(" · ")}` }) : null);
   }
@@ -496,7 +496,7 @@
     } catch (err) { showError(view, err); }
   }
   function speedsTable(rows, milling) {
-    return h("table", { style: "min-width:1000px" },
+    return h("table", { class: "rtable" },
       h("thead", {}, h("tr", {},
         h("th", { scope: "col", text: "Brand · grade" }), h("th", { scope: "col", text: "Grade fit" }),
         h("th", { scope: "col", text: "Material class" }), h("th", { scope: "col", text: "Tool · operation" }),
@@ -508,17 +508,17 @@
           ? (paired ? `${vc(r.vc_min_m_min)} · ${vc(r.vc_mid_m_min)} · ${vc(r.vc_max_m_min)}` : `${vc(r.vc_min_m_min)} – ${vc(r.vc_max_m_min)}`) : r.vc_max_m_min != null ? `≤ ${vc(r.vc_max_m_min)}` : "—";
         const dia = r.dc_min_mm != null ? ` · Ø ${len(r.dc_min_mm)}${r.dc_max_mm != null && r.dc_max_mm !== r.dc_min_mm ? "–" + len(r.dc_max_mm) : ""} ${lenUnit()}` : "";
         return h("tr", { class: r.code_inferred ? "estimate" : null },
-          h("th", { scope: "row", style: "font-weight:400" }, h("div", { class: "small muted", text: brandShort(r.brand) }), h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade })),
-          h("td", {}, r.grade_fit_pct != null ? h("div", { class: "fit" }, h("i", {}, h("b", { style: `width:${Math.round(r.grade_fit_pct)}%` })), h("span", { class: "mono small", text: Math.round(r.grade_fit_pct) + "%" })) : "—"),
-          h("td", {}, h("div", { class: "mono small", text: r.brand_material_code }), r.code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null,
+          h("th", { scope: "row", class: "c-who", style: "font-weight:400" }, h("div", { class: "small muted", text: brandShort(r.brand) }), h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade })),
+          h("td", { class: "c-fit", "data-label": "Grade fit" }, r.grade_fit_pct != null ? h("div", { class: "fit" }, h("i", {}, h("b", { style: `width:${Math.round(r.grade_fit_pct)}%` })), h("span", { class: "mono small", text: Math.round(r.grade_fit_pct) + "%" })) : "—"),
+          h("td", { class: "c-mat" }, h("div", { class: "mono small", text: r.brand_material_code }), r.code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null,
             h("div", { class: "small muted", text: (r.brand_material || "").slice(0, 60) })),
-          h("td", {}, h("div", { text: r.tool_family || APPS[r.application] }), h("div", { class: "small muted", text: (r.operation || "") + dia }),
+          h("td", { class: "c-tool" }, h("div", { text: r.tool_family || APPS[r.application] }), h("div", { class: "small muted", text: (r.operation || "") + dia }),
             milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null,
             r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null),
-          h("td", { class: "num big", text: r.vc_typical_m_min != null ? String(vc(r.vc_typical_m_min)) : "—" }),
-          h("td", { class: "mono nowrap", text: range }),
+          h("td", { class: "num big c-vc", "data-label": `Start Vc · ${vcUnit()}`, text: r.vc_typical_m_min != null ? String(vc(r.vc_typical_m_min)) : "—" }),
+          h("td", { class: "mono nowrap c-range", "data-label": `Vc range · ${vcUnit()}`, text: range }),
           feedCell(r, R_REC),
-          h("td", { class: "small muted", text: `${r.source || ""}${r.page ? " p. " + r.page : ""}` }));
+          h("td", { class: "small muted c-src", text: `${r.source || ""}${r.page ? " p. " + r.page : ""}` }));
       })));
   }
 
@@ -611,7 +611,7 @@
     } catch (err) { showError(view, err); }
   }
   function toolTable(rows, milling) {
-    return h("table", { style: "min-width:900px" },
+    return h("table", { class: "rtable rtable-tool" },
       h("thead", {}, h("tr", {},
         h("th", { scope: "col", text: "Grade" }), h("th", { scope: "col", text: "Material class" }), h("th", { scope: "col", text: "Table · operation" }),
         h("th", { scope: "col", class: "num", text: `Start Vc · ${vcUnit()}` }), h("th", { scope: "col", text: "Vc range" }), h("th", { scope: "col", text: "Feed" }))),
@@ -622,13 +622,13 @@
         const band = r.printed_diameter_mm != null ? `printed for Ø ${len(r.printed_diameter_mm)} ${lenUnit()}`
           : (r.dc_min_mm != null ? `Ø ${len(r.dc_min_mm)}${r.dc_max_mm != null && r.dc_max_mm !== r.dc_min_mm ? "–" + len(r.dc_max_mm) : ""} ${lenUnit()}` : "");
         return h("tr", { class: r.code_inferred ? "estimate" : null },
-          h("th", { scope: "row" }, h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade }), r.recommendation === "recommended" ? h("div", { class: "first", text: "first choice" }) : null),
-          h("td", {}, h("div", { class: "mono small", text: r.material_code }), h("div", { class: "small muted", text: [(r.material || "").slice(0, 50), r.hardness].filter(Boolean).join(" · ") })),
-          h("td", {}, h("div", { text: r.tool_family }), h("div", { class: "small muted", text: [r.operation, band].filter(Boolean).join(" · ") }),
+          h("th", { scope: "row", class: "c-who" }, h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade }), r.recommendation === "recommended" ? h("div", { class: "first", text: "first choice" }) : null),
+          h("td", { class: "c-mat" }, h("div", { class: "mono small", text: r.material_code }), h("div", { class: "small muted", text: [(r.material || "").slice(0, 50), r.hardness].filter(Boolean).join(" · ") })),
+          h("td", { class: "c-tool" }, h("div", { text: r.tool_family }), h("div", { class: "small muted", text: [r.operation, band].filter(Boolean).join(" · ") }),
             milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null,
             r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null),
-          h("td", { class: "num big", text: r.vc_start_m_min != null ? String(vc(r.vc_start_m_min)) : "—" }),
-          h("td", { class: "mono nowrap", text: range }),
+          h("td", { class: "num big c-vc", "data-label": `Start Vc · ${vcUnit()}`, text: r.vc_start_m_min != null ? String(vc(r.vc_start_m_min)) : "—" }),
+          h("td", { class: "mono nowrap c-range", "data-label": `Vc range · ${vcUnit()}`, text: range }),
           feedCell(r, R_TOOL));
       })));
   }
