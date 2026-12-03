@@ -522,9 +522,14 @@ def parse_named_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                     lo_y, hi_y = mb[c], (mb[c + 1] if c + 1 < len(mb) else bottom)
                     subs = [(y, t) for y, t in sfm_lines if lo_y < y < hi_y] or [(cy0, None)]
                     # one text line per SFM sub-row with no rule between them ("Gray" / "Nodular"): split the name
-                    split = len(subs) > 1 and len(lines) == len(subs)
+                    # ...but only when the lines are different materials: a name wrapped over two lines with
+                    # two hardness rows ("Tool Steel A-6, / D-1, D-2, P-20") stays whole
+                    split = (len(subs) > 1 and len(lines) == len(subs)
+                             and len({classify(block, t) for _, t in lines}) == len(lines))
                     for cy, sfm_text in subs:
                         mtext = min(lines, key=lambda ln: abs(ln[0] - cy))[1] if split else mtext0
+                        # a hardness range printed close to the name ("Mild 1018-1045 125-425"), stray commas
+                        mtext = re.sub(r"\s+\d{2,3}-\d{3}$", "", mtext).strip(" ,")
                         key = classify(block, mtext)
                         if not key:
                             warnings.append(f"{where}: '{block} / {mtext}' not a known material class; skipped")
