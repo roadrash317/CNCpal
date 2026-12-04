@@ -20,6 +20,6 @@ Header switches: material names in AISI / EN / W.-Nr. / UNS / JIS, and metric / 
 To try it locally: `python3 -m http.server --directory app 8000`, then open http://localhost:8000.
 
 ## Notes
-- Machinability estimates (`brand_comparison`, `machinability_estimates`) are never catalog values. They scale the speeds a brand prints for a grade on its other material groups by machinability % (C45 / 1045 = 100), and the app labels them "Estimated as calculated by CNCpal's material machinability coefficient and not in the catalog."
+- Machinability estimates (`brand_comparison`, `machinability_estimates`) are never catalog values. They scale the speeds a brand prints for a grade on its other material groups by machinability % (C45 / 1045 = 100), and the app labels them "Estimated as calculated by CNCpal's material machinability coefficient and not in the catalog." Where the brand lists the material, `brand_comparison` calibrates them to the brand's catalog speeds for its other grades on it and holds an estimate shown beside a catalog value within 30 m/min of it.
 - All text from the database is set as text, never as HTML.
 - Colors are CSS variables at the top of `style.css`, so a dark shop-floor scheme can be dropped in later.

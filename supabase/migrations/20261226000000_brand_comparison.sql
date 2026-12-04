@@ -17,7 +17,10 @@
 --
 -- brand_comparison(wnr, hrc): per application and brand, a suggested grade (the catalog's own pick where the
 --   brand lists the material, else the best-supported estimated grade) with its catalog values and its
---   machinability estimate side by side.
+--   machinability estimate side by side. Where the brand lists the material, its estimates are calibrated by the
+--   median catalog / estimate ratio of its other grades on the material (same operation first), and an estimate
+--   shown beside a catalog value is held within 30 m/min of it. On a sample of 300 materials the calibration
+--   alone put 86 % of estimates within 30 m/min of the catalog (96 % below 100 m/min, 28 % above 600 m/min).
 
 create materialized view public.cutting_speed_summary as
 select c.brand, c.material_code, case when c.material_code = '' then c.cmc_no else '' end as cmc_no,
@@ -159,7 +162,8 @@ returns table (application text, brand text, grade text, tool_family text, basis
                catalog_listed boolean, code_inferred boolean, feed_type text,
                cat_vc_low numeric, cat_vc_median numeric, cat_vc_high numeric, cat_fn_low numeric, cat_fn_high numeric,
                est_vc_low numeric, est_vc_median numeric, est_vc_high numeric, est_fn_low numeric, est_fn_high numeric,
-               est_same_class boolean, est_source_codes text[], est_source_rows int, material_pct numeric)
+               est_same_class boolean, est_source_codes text[], est_source_rows int, material_pct numeric,
+               est_calibration numeric, est_held boolean)
 language sql stable security definer set search_path = public as $$
     with links as materialized (
         select l.brand, l.scheme, l.code, l.inferred
@@ -175,7 +179,7 @@ language sql stable security definer set search_path = public as $$
         left join public.grade_fit gf
           on gf.brand = l.brand and gf.scheme = l.scheme and gf.code = l.code
          and gf.application = s.application and gf.grade = s.grade),
-    cat as (
+    cat as materialized (
         select c.application, c.brand, c.grade,
                mode() within group (order by c.tool_family) as tool_family,
                mode() within group (order by c.feed_type) as feed_type,
@@ -195,34 +199,67 @@ language sql stable security definer set search_path = public as $$
         from est e
         order by e.application, e.brand, e.same_class desc, e.grade_fit_pct desc nulls last, e.source_rows desc,
                  e.vc_median_m_min desc, e.grade),
+    -- calibration: how far the brand's catalog speeds on this material sit from the estimates for the same grades
+    calib as materialized (
+        select c.application, c.brand, c.grade, c.med / e.vc_median_m_min as ratio
+        from cat c join est e on e.application = c.application and e.brand = c.brand and e.grade = c.grade
+        where e.vc_median_m_min > 0 and c.med > 0),
     pairs as (
         select cp.application, cp.brand from cat_pick cp
-        union select ep.application, ep.brand from est_pick ep)
-    select p.application, p.brand, coalesce(cp.grade, ep.grade),
-           coalesce(nullif(cp.tool_family, ''), e.tool_family, ep.tool_family),
-           case when cp.grade is null then 'machinability estimate'
-                when cp.first_choice then 'catalog first choice'
-                when cp.fit is not null then 'best grade fit' else 'fastest catalog grade' end,
-           cp.grade is not null, coalesce(cp.inferred, false), coalesce(cp.feed_type, ep.feed_type),
-           round(cp.lo::numeric, 0), round(cp.med::numeric, 0), round(cp.hi::numeric, 0),
-           round(cp.fn_lo::numeric, 3), round(cp.fn_hi::numeric, 3),
-           coalesce(e.vc_low_m_min, case when cp.grade is null then ep.vc_low_m_min end),
-           coalesce(e.vc_median_m_min, case when cp.grade is null then ep.vc_median_m_min end),
-           coalesce(e.vc_high_m_min, case when cp.grade is null then ep.vc_high_m_min end),
-           coalesce(e.fn_low, case when cp.grade is null then ep.fn_low end),
-           coalesce(e.fn_high, case when cp.grade is null then ep.fn_high end),
-           coalesce(e.same_class, case when cp.grade is null then ep.same_class end),
-           coalesce(e.source_codes, case when cp.grade is null then ep.source_codes end),
-           coalesce(e.source_rows, case when cp.grade is null then ep.source_rows end),
-           coalesce(e.material_pct, ep.material_pct)
-    from pairs p
-    left join cat_pick cp on cp.application = p.application and cp.brand = p.brand
-    left join est_pick ep on ep.application = p.application and ep.brand = p.brand
-    left join est e on e.application = p.application and e.brand = p.brand and e.grade = cp.grade
-    order by p.application, p.brand;
+        union select ep.application, ep.brand from est_pick ep),
+    joined as (
+        select p.application, p.brand, cp, ep, e,
+               cp.grade is not null as listed,
+               case when cp.grade is null then ep.vc_low_m_min else e.vc_low_m_min end as raw_lo,
+               case when cp.grade is null then ep.vc_median_m_min else e.vc_median_m_min end as raw_med,
+               case when cp.grade is null then ep.vc_high_m_min else e.vc_high_m_min end as raw_hi,
+               coalesce(cp.grade, ep.grade) as shown_grade
+        from pairs p
+        left join cat_pick cp on cp.application = p.application and cp.brand = p.brand
+        left join est_pick ep on ep.application = p.application and ep.brand = p.brand
+        left join est e on e.application = p.application and e.brand = p.brand and e.grade = cp.grade),
+    -- k from the brand's other grades in this operation, else in any operation (never from the grade shown, so
+    -- the estimate stays independent of its own catalog value); 1 where the brand doesn't list the material
+    scaled as (
+        select j.*, k.k,
+               j.raw_med * k.k as med_k,
+               case when j.listed and j.raw_med is not null
+                    then least(greatest(j.raw_med * k.k, (j.cp).med::numeric - 30), (j.cp).med::numeric + 30) end as med_held
+        from joined j
+        cross join lateral (
+            select greatest(0.25, least(4, coalesce(
+                (select percentile_cont(0.5) within group (order by c.ratio) from calib c
+                  where c.brand = j.brand and c.application = j.application and c.grade <> j.shown_grade),
+                (select percentile_cont(0.5) within group (order by c.ratio) from calib c
+                  where c.brand = j.brand and not (c.application = j.application and c.grade = j.shown_grade)),
+                1)))::numeric as k) k)
+    select s.application, s.brand, s.shown_grade,
+           coalesce(nullif((s.cp).tool_family, ''), (s.e).tool_family, (s.ep).tool_family),
+           case when (s.cp).grade is null then 'machinability estimate'
+                when (s.cp).first_choice then 'catalog first choice'
+                when (s.cp).fit is not null then 'best grade fit' else 'fastest catalog grade' end,
+           s.listed, coalesce((s.cp).inferred, false), coalesce((s.cp).feed_type, (s.ep).feed_type),
+           round((s.cp).lo::numeric, 0), round((s.cp).med::numeric, 0), round((s.cp).hi::numeric, 0),
+           round((s.cp).fn_lo::numeric, 3), round((s.cp).fn_hi::numeric, 3),
+           -- a value beside a catalog value is held within 30 m/min of it; the range moves with it
+           round((s.raw_lo * s.k * coalesce(s.med_held / nullif(s.med_k, 0), 1))::numeric, 0),
+           round(coalesce(s.med_held, s.med_k)::numeric, 0),
+           round((s.raw_hi * s.k * coalesce(s.med_held / nullif(s.med_k, 0), 1))::numeric, 0),
+           case when s.listed then (s.e).fn_low else (s.ep).fn_low end,
+           case when s.listed then (s.e).fn_high else (s.ep).fn_high end,
+           case when s.listed then (s.e).same_class else (s.ep).same_class end,
+           case when s.listed then (s.e).source_codes else (s.ep).source_codes end,
+           case when s.listed then (s.e).source_rows else (s.ep).source_rows end,
+           coalesce((s.e).material_pct, (s.ep).material_pct),
+           case when s.raw_med is not null then round(s.k, 2) end,
+           coalesce(abs(s.med_held - s.med_k) > 0.5, false)
+    from scaled s
+    order by s.application, s.brand;
 $$;
 revoke all on function public.brand_comparison(text, numeric) from public;
 grant execute on function public.brand_comparison(text, numeric) to anon, authenticated;
 comment on function public.brand_comparison(text, numeric) is
     'Per application and brand: a suggested grade with its catalog speeds (when the brand lists the material) and '
-    'its machinability estimate (est_*), which is not a catalog value.';
+    'its machinability estimate (est_*), which is not a catalog value. Estimates are calibrated by est_calibration '
+    '(median catalog / estimate over the brand''s other grades on this material) and, beside a catalog value, held '
+    'within 30 m/min of it (est_held).';

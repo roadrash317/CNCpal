@@ -552,7 +552,7 @@
       box.replaceChildren(box.firstChild,
         h("p", { class: "muted", style: "margin:0;max-width:880px", text: "One suggested cutter per brand: the brand's catalog pick for this material where it lists it, else the grade best supported by the estimate. Catalog speeds sit beside CNCpal's estimate for the same grade." }),
         chips, body,
-        h("p", { class: "note-est", text: EST_NOTE + " Each estimate scales the speeds the brand prints for that grade on its other material groups by the ratio of this material's machinability % to each group's (C45 / 1045 = 100 %); feeds are the printed ones of those groups. Groups more than 4× apart in machinability are never used, so treat estimates as a starting point and confirm in a test cut." }));
+        h("p", { class: "note-est", text: EST_NOTE + ` Each estimate scales the speeds the brand prints for that grade on its other material groups by the ratio of this material's machinability % to each group's (C45 / 1045 = 100 %); feeds are the printed ones of those groups. Groups more than 4× apart in machinability are never used. Where the brand lists this material, its estimates are calibrated to its catalog speeds for its other grades here, and an estimate shown beside a catalog value is held within ${settings.inch ? "98 SFM" : "30 m/min"} of it. Treat estimates as a starting point and confirm in a test cut.` }));
     }).catch((err) => { if (alive()) showError(box, err); });
     return box;
   }
@@ -583,6 +583,8 @@
                estFeed ? h("span", { class: "small mono", text: estFeed }) : null,
                h("span", { class: "small muted", text: `from ${brandShort(r.brand)} group${srcs.length === 1 ? "" : "s"} ${srcs.slice(0, 4).join(", ")}${srcs.length > 4 ? ` +${srcs.length - 4}` : ""}` +
                  (r.material_pct != null ? ` · material ${Math.round(r.material_pct)} %` : "") }),
+               r.est_calibration != null && Math.abs(r.est_calibration - 1) >= 0.01 ? h("span", { class: "small muted", text: `calibrated ×${(+r.est_calibration).toFixed(2)} to ${brandShort(r.brand)}'s catalog speeds for its other grades on this material` }) : null,
+               r.est_held ? h("span", { class: "small", style: "color:var(--est-ink)", text: `held within ${settings.inch ? "98 SFM" : "30 m/min"} of the catalog value` }) : null,
                r.est_same_class === false ? h("span", { class: "small", style: "color:var(--est-ink)", text: "from a neighbouring ISO class: the brand prints this grade for none of its groups in this material's class" }) : null]
             : h("span", { class: "muted", text: "No comparable groups to estimate from" })));
     });
