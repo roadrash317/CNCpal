@@ -52,6 +52,8 @@ def _cell(words, col, y: float) -> str:
 def _feeds(text: str) -> Optional[Tuple[Optional[float], Optional[float], Optional[float]]]:
     """'0.10-0.18' -> (min, None, max); '0.04 0.06 0.08' stacked -> (min, rec, max); '0.15' -> (None, 0.15, None)."""
     t = text.split()
+    if len(t) == 1:     # misprint '0.10-.0.16' (stray dot after the dash) -> '0.10-0.16'
+        t[0] = re.sub(r"(?<=-)\.(?=\d\.)", "", t[0])
     if len(t) == 1 and FEED_RE.match(t[0]):
         a, b = FEED_RE.match(t[0]).groups()
         return (float(a), None, float(b)) if b else (None, float(a), None)

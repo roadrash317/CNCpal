@@ -18,6 +18,7 @@ BRAND = "Seco Tools"
 SMG_RE = re.compile(r"^[PMKNSHO]\d{1,2}$")
 GRADE_RE = re.compile(r"^(?:[A-Z]{1,4}\d{2,4}[A-Z]?|\d{3,4})$")
 FEED_RE = re.compile(r"^\d,\d+$")
+AP_RE = re.compile(r"^\d{1,2},\d+$")
 INT_RE = re.compile(r"^\d{2,4}$")
 SFM_TOL = 0.07          # Seco rounds SFM (e.g. 820 m/min printed as 2650 sfm); allow 7 %
 
@@ -204,7 +205,8 @@ def parse_insert_selection(page: pymupdf.Page) -> Tuple[str, Dict[str, Dict], Li
             px, pct = min(pcts, key=lambda p: abs(p[0] - _cx(w)))
             if abs(px - _cx(w)) < 20:
                 per[pct] = num(w[4])
-        first = next((num(w[4]) for w in above if FEED_RE.match(w[4]) and _cx(w) < first_pct - 30), None)
+        # the single column left of the ae columns: ap (up to 2 digits before the comma, e.g. 10,0) or fz
+        first = next((num(w[4]) for w in above if AP_RE.match(w[4]) and _cx(w) < first_pct - 30), None)
         if len(per) != len(pcts) or (first is None and roles[0] is not None):
             return fam, {}, [f"{where} ({fam}): {smg} values don't match the columns; selection skipped"]
         if roles[0] is None and first is not None:
@@ -244,6 +246,7 @@ def parse_milling_speeds(page: pymupdf.Page) -> Tuple[str, List[Tuple[str, str, 
             for g in range(len(grades)) for w in pcts[g * per:(g + 1) * per]]
     out, warnings = [], []
     body = lines[pi + 1:]
+    cols = _restore_full_engagement(cols, grades, per, body)
     for k, (y, ws) in enumerate(body):
         lab = [w for w in ws if SMG_RE.match(w[4]) and w[0] < 60]
         if not lab:
@@ -252,7 +255,20 @@ def parse_milling_speeds(page: pymupdf.Page) -> Tuple[str, List[Tuple[str, str, 
         above = [ww for yy, ww in body[:k] if len(_numbers(ww)) == len(cols)]
         below = [ww for yy, ww in body[k + 1:] if len(_numbers(ww)) == len(cols)]
         if not above or not below:
-            warnings.append(f"{where} ({fam}): {smg}: metric/SFM lines not found; row skipped")
+            # a dash spanning several empty cells is one word, so the row has fewer cells than columns:
+            # the lines right above and below the SMG label, each number placed in its column by x
+            got = _cells_by_column(body, k, cols)
+            if got is None:
+                warnings.append(f"{where} ({fam}): {smg}: metric/SFM lines not found; row skipped")
+                continue
+            metric_c, sfm_c = got
+            bad = [i for i in metric_c if i not in sfm_c or
+                   abs(num(metric_c[i][4]) * 3.28084 - num(sfm_c[i][4])) > max(SFM_TOL * num(sfm_c[i][4]), 20)]
+            if bad or set(sfm_c) - set(metric_c):
+                warnings.append(f"{where} ({fam}): {smg}: m/min and SFM disagree; row skipped")
+                continue
+            for i, m in sorted(metric_c.items()):
+                out.append((smg, cols[i][1], cols[i][2], num(m[4])))
             continue
         metric, sfm = _numbers(above[-1]), _numbers(below[0])
         if any(abs(_cx(m) - c[0]) > 14 for c, m in zip(cols, metric)):
@@ -267,6 +283,53 @@ def parse_milling_speeds(page: pymupdf.Page) -> Tuple[str, List[Tuple[str, str, 
             if m[4] not in DASHES:
                 out.append((smg, c[1], c[2], num(m[4])))
     return fam, out, warnings
+
+
+def _restore_full_engagement(cols, grades, per: int, body):
+    """Some pages (R218.19-160) print a 100 % ae column in every grade block without its '100%' label: the
+    speed lines then hold one more evenly spaced number per grade, one column step left of the block's
+    first label. Adds those columns as ae 100 %; otherwise returns cols unchanged."""
+    if per < 2 or any(c[2] == 100 for c in cols):
+        return cols
+    line = next((ws for y, ws in body if len(_numbers(ws)) == len(cols) + len(grades)
+                 and len(_numbers(ws)) == len(ws)), None)
+    if line is None:
+        return cols
+    xs = sorted(_cx(w) for w in line)
+    step = cols[1][0] - cols[0][0]
+    out = []
+    for g in range(len(grades)):
+        block = cols[g * per:(g + 1) * per]
+        x100 = block[0][0] - step
+        if not any(abs(x - x100) < 4 for x in xs):
+            return cols
+        out += [(x100, block[0][1], 100)] + block
+    return out
+
+
+def _cells_by_column(body, k: int, cols) -> Optional[Tuple[Dict[int, Word], Dict[int, Word]]]:
+    """The numbers on the lines directly above and below the SMG label at body[k], keyed by column index
+    (nearest column centre within 14 pt). None unless both lines are speed lines whose every cell is a
+    number or a dash and whose numbers all sit in a column."""
+    def cells(ws):
+        nums = _numbers(ws)
+        if not nums or len(nums) != len(ws) or any(SMG_RE.match(w[4]) for w in ws):
+            return None
+        out = {}
+        for w in nums:
+            if w[4] in DASHES:
+                continue
+            i = min(range(len(cols)), key=lambda j: abs(cols[j][0] - _cx(w)))
+            if abs(cols[i][0] - _cx(w)) > 14 or i in out:
+                return None
+            out[i] = w
+        return out
+    if k == 0 or k + 1 >= len(body):
+        return None
+    metric, sfm = cells(body[k - 1][1]), cells(body[k + 1][1])
+    if not metric or sfm is None:
+        return None
+    return metric, sfm
 
 
 def parse_seco_milling(path: str, source: str) -> Tuple[List[Dict], List[str]]:

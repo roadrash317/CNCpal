@@ -483,7 +483,10 @@
       h("div", { class: "mach" },
         h("span", { class: "label", text: "Machinability" }),
         h("b", { text: m.machinability_pct != null ? Math.round(m.machinability_pct) + "%" : "—" }),
-        h("span", { class: "small muted", text: m.machinability_pct != null ? `of C45 / 1045, annealed / soft condition, median of ${m.n_brands} brand${m.n_brands === 1 ? "" : "s"}.` : "Not enough data to compare with C45 / 1045." })));
+        h("span", { class: "small muted", text: m.machinability_pct == null ? "Not enough data to compare with C45 / 1045."
+          : m.machinability_basis === "inferred groups"
+          ? `of C45 / 1045, estimated: no brand lists this material by name, so this is the median of the ${m.n_brands} brand group${m.n_brands === 1 ? "" : "s"} CNCpal placed it in${m.family === "white_iron" ? " (white iron is hard as cast, so its hardened groups)" : ""}.`
+          : `of C45 / 1045, annealed / soft condition, median of ${m.n_brands} brand${m.n_brands === 1 ? "" : "s"}.` })));
   }
 
   async function materialView(wnr, q, alive) {
