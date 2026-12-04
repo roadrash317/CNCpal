@@ -26,12 +26,13 @@ from cncpal_common import get_supabase, upsert_rows
 from material_family import decode
 import sandvik_crosswalk
 from add_materials import STANDARD_SOURCE, standard_codes
-from family_codes import SECO_SOURCE, sandvik_family_code, seco_code, seco_family_code
+from family_codes import SECO_SOURCE, iscar_family_code, sandvik_family_code, seco_code, seco_family_code
 
-TARGETS = {"Sandvik Coromant": "MC", "Kennametal": "group", "Seco Tools": "SMG"}
-# brands whose catalog groups are evidence (votes) but aren't inferred themselves: ISCAR's VDI 3323
-# groups split materials by condition and hardness like the target brands' groups do
-SOURCES = {"ISCAR": "group"}
+# ISCAR's VDI 3323 groups split materials by condition and hardness like the other brands' groups do;
+# Ingersoll and Hertel take their links from ISCAR's (ingersoll_material_codes.py, map_hertel_materials.py)
+TARGETS = {"Sandvik Coromant": "MC", "Kennametal": "group", "Seco Tools": "SMG", "ISCAR": "group"}
+# brands whose catalog groups are evidence (votes) but aren't inferred themselves
+SOURCES: Dict[str, str] = {}
 
 
 # A stable sort key per table: without ORDER BY, Postgres may return pages in a different order on
@@ -45,6 +46,8 @@ ORDER_BY = {"cutting_data": ["id"], "material_codes": ["id"], "materials": ["wnr
 
 
 def fetch_all(db, table: str, select: str, **eq) -> List[Dict]:
+    if ORDER_BY.get(table) == ["id"]:
+        return _fetch_keyset(db, table, select, **eq)
     rows, start = [], 0
     while True:
         q = db.table(table).select(select)
@@ -57,6 +60,25 @@ def fetch_all(db, table: str, select: str, **eq) -> List[Dict]:
         if len(batch) < 1000:
             return rows
         start += 1000
+
+
+def _fetch_keyset(db, table: str, select: str, **eq) -> List[Dict]:
+    """page on id > last id: deep OFFSET pages on large tables run into the statement timeout"""
+    cols = select if select == "*" or "id" in select.split(",") else select + ",id"
+    rows, last = [], 0
+    while True:
+        q = db.table(table).select(cols).gt("id", last)
+        for k, v in eq.items():
+            q = q.eq(k, v)
+        batch = q.order("id").limit(1000).execute().data
+        rows += batch
+        if len(batch) < 1000:
+            break
+        last = batch[-1]["id"]
+    if cols != select:
+        for r in rows:
+            del r["id"]
+    return rows
 
 
 # stainless variant -> base grade (W.-Nr.): low-carbon (L) and Ti / Nb-stabilized versions machine like
@@ -77,6 +99,14 @@ SIBLINGS = {
 # where the brand doesn't list the material itself.
 HAND_SOURCE = "hand table (catalog group descriptions)"
 HAND = [
+    # tin babbitts (ASTM B23): no brand lists tin alloys; soft, free-cutting bearing metals machined like
+    # free-cutting leaded brass, so they take the groups the brands list CuZn39Pb3 (2.0401) under
+    *[(b, sc, code, w, f"tin babbitt ({name}): no brand lists tin alloys; machined like free-cutting brass, "
+                       f"so it takes the group {b} lists CuZn39Pb3 (2.0401) under")
+      for w, name in (("UNS L13840", "ASTM B23 alloy 3"), ("UNS L13870", "ASTM B23 alloy 11"),
+                      ("UNS L13890", "ASTM B23 alloy 2"), ("UNS L13910", "ASTM B23 alloy 1"))
+      for b, sc, code in (("Kennametal", "group", "N4"), ("Widia", "group", "N4"), ("Seco Tools", "SMG", "N11"),
+                          ("Sandvik Coromant", "MC", "N3.3.U.UT"), ("ISCAR", "group", "26"))],
     # Seco: group descriptions, "Workpiece materials - Classification" (Seco turning catalog 2026)
     ("Seco Tools", "SMG", "P5", "1.2311", "P20 (40CrMnMo7): Seco lists low-alloy tool steels 1.2330, 1.2542, 1.2714 as P5 (quench & temper steels)"),
     ("Seco Tools", "SMG", "P5", "1.2738", "P20+Ni (40CrMnNiMo8-6-4): as P20; Seco lists low-alloy tool steels as P5"),
@@ -269,11 +299,12 @@ def main() -> None:
     print(f"Seco group crosswalk: {len(sx)} codes {dict(collections.Counter(r['code'] for r in sx.values()))}")
     rows = [r for r in rows if (r["brand"], r["wnr"]) not in hand] + list(hand.values())
     print(f"hand table: {len(hand)} codes")
-    # materials still without a Sandvik / Seco code: the group the brand's definition names for the family
+    # materials still without a Sandvik / Seco / ISCAR code: the group the brand's definition names for the family
     # and carbon content (family_codes.py), with its accuracy on the materials the brand lists
     dec = {m["wnr"]: decode(m) for m in materials}
     have = {(r["brand"], r["wnr"]) for r in rows} | listed
-    for brand, scheme, rule in (("Sandvik Coromant", "MC", sandvik_family_code), ("Seco Tools", "SMG", seco_family_code)):
+    for brand, scheme, rule in (("Sandvik Coromant", "MC", sandvik_family_code), ("Seco Tools", "SMG", seco_family_code),
+                                ("ISCAR", "group", iscar_family_code)):
         hit = n = 0
         for m in materials:
             own = codes.get(m["wnr"], {}).get(brand)

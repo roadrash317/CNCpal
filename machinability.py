@@ -21,6 +21,10 @@ WIDIA's codes, copied from Kennametal's identical group system, are the one exce
 print no material lists, so their groups are indexed against the group C45 was inferred into, and those
 indices are used only for estimates (they never feed a material's machinability %).
 
+Materials no brand lists by name get their % from the groups CNCpal placed them in (inferred codes), stored
+with basis 'inferred groups'; one with no soft group at all (white iron, hard as cast) takes its soft value
+from its hardened groups.
+
 Afterwards the cutting_speed_summary view behind machinability_estimates / brand_comparison is refreshed.
 
 Usage: python machinability.py [--dry-run]
@@ -59,8 +63,10 @@ ISCAR_HARDENED = {"38", "39", "40", "41"}     # ISCAR's ISO H groups (hardened s
 
 
 def is_hardened(code: Code) -> bool:
-    if code[0] == "ISCAR":
-        return code[2] in ISCAR_HARDENED
+    if code[0] in ("ISCAR", "Ingersoll"):     # Ingersoll numbers its groups as ISCAR's, plus named classes
+        return code[2] in ISCAR_HARDENED or code[2].lower().startswith("hardened")
+    if code[0] == "Hertel":
+        return False
     return code[2].startswith("H")
 
 
@@ -97,10 +103,16 @@ def code_index(cutting: List[Dict], ref_codes: Dict[str, set]) -> Dict[Code, Dic
     return out
 
 
-def material_machinability(codes_by_wnr: Dict[str, List[Code]], idx: Dict[Code, Dict]) -> List[Dict]:
+def material_machinability(codes_by_wnr: Dict[str, List[Code]], idx: Dict[Code, Dict],
+                           basis: str = "catalog", any_condition: bool = False) -> List[Dict]:
+    """any_condition: a material with no soft group anywhere (white iron is hard as cast) takes its soft value
+    from its hardened groups"""
     rows = []
     for wnr, codes in codes_by_wnr.items():
-        for cond, pick in (("soft", lambda c: not is_hardened(c)), ("hardened", is_hardened)):
+        soft = (lambda c: not is_hardened(c))
+        if any_condition and not any(soft(c) and c in idx for c in codes):
+            soft = (lambda c: True)
+        for cond, pick in (("soft", soft), ("hardened", is_hardened)):
             per_brand = {}
             for brand in sorted({c[0] for c in codes}):
                 vals = [idx[c] for c in codes if c[0] == brand and pick(c) and c in idx]
@@ -115,7 +127,8 @@ def material_machinability(codes_by_wnr: Dict[str, List[Code]], idx: Dict[Code, 
             rows.append({"wnr": wnr, "condition": cond, "pct": round(statistics.median(pcts), 1),
                          "brand_pct": per_brand, "n_brands": len(per_brand),
                          "comparisons": sum(v["comparisons"] for v in per_brand.values()),
-                         "spread_pct": round(max(pcts) - min(pcts), 1), "reference_wnr": REFERENCE_WNR})
+                         "spread_pct": round(max(pcts) - min(pcts), 1), "reference_wnr": REFERENCE_WNR,
+                         "basis": basis})
     return rows
 
 
@@ -148,7 +161,8 @@ def _grade_contexts(cutting: Iterable[Dict]):
     return ctx
 
 
-def compute(cutting: List[Dict], material_codes: List[Dict], extra_refs: Iterable[Dict] = ()):
+def compute(cutting: List[Dict], material_codes: List[Dict], extra_refs: Iterable[Dict] = (),
+            inferred_codes: Iterable[Dict] = ()):
     ref_codes = collections.defaultdict(set)
     for c in extra_refs:
         ref_codes[c["brand"]].add((c["brand"], c["scheme"], c["code"]))
@@ -161,7 +175,16 @@ def compute(cutting: List[Dict], material_codes: List[Dict], extra_refs: Iterabl
     idx = code_index(cutting, ref_codes)
     code_rows = [{"brand": b, "scheme": s, "code": c, "pct": round(v["pct"], 1), "comparisons": v["comparisons"],
                   "method": v["method"]} for (b, s, c), v in sorted(idx.items())]
-    return code_rows, material_machinability(codes_by_wnr, idx), grade_fit(cutting)
+    mat_rows = material_machinability(codes_by_wnr, idx)
+    # materials no brand lists by name: rated from the groups CNCpal placed them in
+    rated = {(r["wnr"], r["condition"]) for r in mat_rows}
+    inferred_by_wnr = collections.defaultdict(list)
+    for c in inferred_codes:
+        if (c["wnr"], "soft") not in rated:
+            inferred_by_wnr[c["wnr"]].append((c["brand"], c["scheme"], c["code"]))
+    mat_rows += [r for r in material_machinability(inferred_by_wnr, idx, "inferred groups", any_condition=True)
+                 if (r["wnr"], r["condition"]) not in rated]
+    return code_rows, mat_rows, grade_fit(cutting)
 
 
 def main() -> None:
@@ -178,9 +201,12 @@ def main() -> None:
     codes += fetch_all(db, "material_codes", "brand,scheme,code,wnr", brand="Widia")
     extra_refs = [c for b in INFERRED_REFERENCE
                   for c in fetch_all(db, "material_codes", "brand,scheme,code", brand=b, wnr=REFERENCE_WNR)]
-    code_rows, mat_rows, fit_rows = compute(cutting, codes, extra_refs)
+    inferred = [c for c in fetch_all(db, "material_codes", "brand,scheme,code,wnr,narrower_codes", inferred=True)
+                if not c["narrower_codes"]]
+    code_rows, mat_rows, fit_rows = compute(cutting, codes, extra_refs, inferred)
     print(f"{len(cutting)} cutting rows -> {len(code_rows)} group indices, {len(mat_rows)} material values "
-          f"({sum(r['condition'] == 'hardened' for r in mat_rows)} hardened), {len(fit_rows)} grade fits")
+          f"({sum(r['condition'] == 'hardened' for r in mat_rows)} hardened, "
+          f"{sum(r['basis'] != 'catalog' for r in mat_rows)} from inferred groups), {len(fit_rows)} grade fits")
     if dry:
         return
     for table, rows, key in (("brand_code_machinability", code_rows, ["brand", "scheme", "code"]),
