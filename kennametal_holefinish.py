@@ -164,9 +164,7 @@ def parse_table_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[
                     continue
                 vs = [num(a), num(b) if b and NUM_RE.match(b) else None, num(c)]
                 if vs[2] < vs[0] or (vs[1] is not None and not vs[0] <= vs[1] <= vs[2]):
-                    warnings.append(f"{where} ({title}) {letter}{grp}: speeds {a} / {b} / {c} out of order; skipped")
-                    prev_max = mx
-                    continue
+                    warnings.append(f"{where} ({title}) {letter}{grp}: speeds {a} / {b} / {c} out of order; max used")
                 left = [w for w in ws if prev_max + 8 < _cx(w) < mn - 8]
                 nxt = triples[ti + 1][0] if ti + 1 < len(triples) else 1e9
                 right = [w for w in ws if mx + 8 < _cx(w) < nxt - 8]
@@ -320,8 +318,7 @@ def parse_speed_chart(page: pymupdf.Page, source: str, heading: str) -> Tuple[Li
                     a, st, b = (num(x) for x in t)
                     lo, hi_ = min(a, b), max(a, b)
                     if not lo <= st <= hi_:
-                        warnings.append(f"{where}: {letter}{n} {g}: speeds {t} not decreasing; skipped")
-                        continue
+                        warnings.append(f"{where}: {letter}{n} {g}: speeds {t} out of order; max used")
                     out.append(_row(grade=g, family="Indexable milling", application="MILLING", letter=letter,
                                     grp=n, vs=[lo, st, hi_], source=source, page=page.number + 1,
                                     operation=operation, feed_type="fz",

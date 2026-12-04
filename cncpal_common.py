@@ -76,8 +76,40 @@ VC_COLS = ["vc_at_fn_min_m_min", "vc_at_fn_mid_m_min", "vc_at_fn_max_m_min"]
 FN_COLS = ["fn_min_mm_rev", "fn_mid_mm_rev", "fn_max_mm_rev"]
 
 
+def fix_misprinted_order(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Repair an independent min / start / max range the catalog printed out of order.
+
+    The printed maximum is trusted: a start or minimum above it is lowered to the maximum, and a
+    minimum above the (corrected) start is lowered to the start. Feeds get the same treatment. The
+    printed values are kept in modifiers.misprint so the change is visible.
+    """
+    if row.get("values_paired", True):
+        return row
+    notes = {}
+    for cols, what in ((VC_COLS, "speed"), (FN_COLS, "feed")):
+        lo_c, mid_c, hi_c = cols
+        lo, mid, hi = row.get(lo_c), row.get(mid_c), row.get(hi_c)
+        vals = [v for v in (lo, mid, hi) if v is not None]
+        if vals == sorted(vals):
+            continue
+        printed = [lo, mid, hi]
+        if hi is not None:
+            if mid is not None and mid > hi:
+                mid = hi
+            if lo is not None and lo > hi:
+                lo = hi
+        if mid is not None and lo is not None and lo > mid:
+            lo = mid
+        row = row | {lo_c: lo, mid_c: mid, hi_c: hi}
+        notes[what] = {"printed": printed, "note": "printed out of order; the printed max was used"}
+    if notes:
+        row["modifiers"] = (row.get("modifiers") or {}) | {"misprint": notes}
+    return row
+
+
 def check_cutting_row(row: Dict[str, Any]) -> Optional[str]:
-    """Return a reason if a cutting_data row is implausible, else None."""
+    """Return a reason if a cutting_data row is implausible, else None (misprinted order is repaired first)."""
+    row = fix_misprinted_order(row)
     vcs = [row.get(c) for c in VC_COLS if row.get(c) is not None]
     fns = [row.get(c) for c in FN_COLS if row.get(c) is not None]
     if not vcs:
@@ -163,7 +195,7 @@ def upsert_rows(supabase: Client, table: str, rows: List[Dict[str, Any]], key: L
     (e.g. an insert printed on two catalog pages) are collapsed, keeping the first one.
     """
     if table == "cutting_data":
-        rows = band_point_diameters([CUTTING_DATA_DEFAULTS | row for row in rows])
+        rows = band_point_diameters([fix_misprinted_order(CUTTING_DATA_DEFAULTS | row) for row in rows])
     unique: Dict[tuple, Dict[str, Any]] = {}
     for row in rows:
         unique.setdefault(tuple(row.get(k) if row.get(k) is not None else "" for k in key), row)

@@ -62,8 +62,7 @@ def parse_speed_chart_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict],
         for k, grade in enumerate(grades):
             lo, start, hi = (int(t) for t in nums[1 + 3 * k:4 + 3 * k])
             if not lo <= start <= hi:
-                warnings.append(f"{where}: group {group} {grade}: {lo}/{start}/{hi} SFM out of order; skipped")
-                continue
+                warnings.append(f"{where}: group {group} {grade}: {lo}/{start}/{hi} SFM out of order; max used")
             vdi = group.split(".")[0]
             out.append({
                 "brand": BRAND, "grade": grade, "catalog_number": "", "tool_family": FAMILY, "operation": "",

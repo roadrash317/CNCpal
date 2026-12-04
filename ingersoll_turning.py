@@ -80,9 +80,9 @@ def parse_iso_turning(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List
             gs = groups_for(desc or "")
             if gs is None:
                 warnings.append(f"{where}: material '{desc}' not mapped; {t} skipped")
-            elif b < a:
-                warnings.append(f"{where}: {desc} {t}: speed {a}-{b} runs backwards; skipped")
             else:
+                if b < a:
+                    warnings.append(f"{where}: {desc} {t}: speed {a}-{b} out of order; max used")
                 for g in gs:
                     out.append(_row(t, "ISO turning inserts", desc, g, "GENERAL TURNING",
                                     (round(a * SFM), round(b * SFM)), None, None, source, page.number + 1,
@@ -142,8 +142,7 @@ def parse_superhard(page: pymupdf.Page, source: str, kind: str) -> Tuple[List[Di
             if not vc:
                 continue
             if vc[1] < vc[0] or (fn and fn[1] < fn[0]):
-                warnings.append(f"{where}: {desc} {grade}: range runs backwards (misprint); skipped")
-                continue
+                warnings.append(f"{where}: {desc} {grade}: range out of order (misprint); max used")
             for g in gs:
                 out.append(_row(grade, f"{kind} inserts", f"{desc} {hard}".strip(), g, "GENERAL TURNING",
                                 (round(vc[0]), round(vc[1])), fn, ap, source, page.number + 1))

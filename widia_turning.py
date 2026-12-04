@@ -120,8 +120,7 @@ def parse_triple_page(page: pymupdf.Page, source: str, application: str, family:
                 continue
             vs = [num(a), num(b) if NUM_RE.match(b) else None, num(c)]
             if vs[2] < vs[0]:
-                warnings.append(f"{where}: {letter}{grp} {g}: speed runs backwards; skipped")
-                continue
+                warnings.append(f"{where}: {letter}{grp} {g}: speeds out of order; max used")
             for n in grp.split("/"):
                 code = f"{letter}{n}"
                 fr = (f or {}).get(g)

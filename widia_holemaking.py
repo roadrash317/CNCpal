@@ -104,8 +104,8 @@ def _table(lines, title: str, where: str, source: str, page_no: int, chapter: st
                 return [], [f"{where} ({title}): row {letter}{n} has {len(speeds)} speeds; skipped"]
             vmin, vmax = speeds[0], speeds[-1]
             vstart = speeds[1] if len(speeds) == 3 else None
-            if vmax < vmin:
-                return [], [f"{where} ({title}): row {letter}{n} speed {vmin}-{vmax} runs backwards; skipped"]
+            if vmax < vmin:          # misprint: kept; the loader trusts the printed max
+                warnings.append(f"{where} ({title}): row {letter}{n} speed {vmin}-{vmax} out of order; max used")
             for (dx, dtext), f in zip(diams, feeds):
                 if not f:
                     continue
