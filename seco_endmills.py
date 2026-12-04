@@ -117,10 +117,9 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             if vc is None:
                 warnings.append(f"{where}: {tool} {operation} {smg}: speed not read; skipped")
                 continue
-            if not vc[0] <= vc[1] <= vc[2]:
+            if not vc[0] <= vc[1] <= vc[2]:      # misprint: kept; the loader trusts the printed max
                 warnings.append(f"{where}: {tool} {operation} {smg}: target speed {vc[1]:g} outside its range "
-                                f"{vc[0]:g}-{vc[2]:g} (misprint); skipped")
-                continue
+                                f"{vc[0]:g}-{vc[2]:g} (misprint); max used")
             if vc_in is None or not all(_close(a, b, 3.28084, VC_SFM_TOL) for a, b in zip(vc, vc_in)):
                 warnings.append(f"{where}: {tool} {operation} {smg}: speed {vc} doesn't match sf/min {vc_in}; skipped")
                 continue
