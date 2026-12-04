@@ -22,6 +22,7 @@ from seco_endmills import parse_seco_endmills
 from seco_holemaking import parse_seco_holemaking
 from niagara_catalog import parse_niagara
 from seco_threading import parse_seco_threading
+from seco_turning_extra import parse_seco_turning_extra
 
 
 def main() -> None:
@@ -32,8 +33,9 @@ def main() -> None:
     a = ap.parse_args()
     rows, warnings = [], []
     if a.turning:
-        r, w = parse_seco_turning(a.turning, a.turning.split("/")[-1])
-        rows, warnings = rows + r, warnings + w
+        for parse in (parse_seco_turning, parse_seco_turning_extra):    # extra: PCBN / PCD / ceramic, CW tables
+            r, w = parse(a.turning, a.turning.split("/")[-1])
+            rows, warnings = rows + r, warnings + w
     if a.milling:
         r, w = parse_seco_milling(a.milling, a.milling.split("/")[-1])
         rows, warnings = rows + r, warnings + w

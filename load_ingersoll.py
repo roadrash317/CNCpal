@@ -20,6 +20,9 @@ Usage: python load_ingersoll.py Gold-Rush_Unified_Catalog.pdf [CAT-033-ICTC-Soli
   steel (PrimoSS-V P4M1V / P4M2V, PrimoSS-H P5M / P6M; grade IN2205), SFM and fz per cutting diameter for
   slotting, shoulder, finishing and HEM cuts. Leave it out and those rows are dropped (the loader replaces all
   Ingersoll rows).
+* cutting_data: turning, threading and T-Clamp cut-off / grooving speeds (ingersoll_turning.py): TaeguTec-style
+  tables keyed on material descriptions, each stored under the VDI 3323 groups it covers.
+* inserts: part number x grade x ISO group from the coloured availability marks (ingersoll_inserts.py).
 * material_codes / brand_material_groups: ingersoll_material_codes.copy_codes (ISCAR's VDI groups, plus
   the milling classes matched to those groups).
 
@@ -30,9 +33,11 @@ machinability.py.
 import collections
 import sys
 
-from cncpal_common import CUTTING_DATA_KEY, check_cutting_row, get_supabase, upsert_rows
+from cncpal_common import CUTTING_DATA_KEY, INSERTS_KEY, check_cutting_row, get_supabase, upsert_rows
 from ingersoll_catalog import BRAND, parse_group_tables, parse_chip_surfer, parse_ictc, parse_named_tables, parse_qwiktwist
 from ingersoll_material_codes import copy_codes
+from ingersoll_turning import parse_ingersoll_turning
+from ingersoll_inserts import parse_ingersoll_inserts
 
 SOURCE = "Ingersoll Gold-Rush Unified Catalog"
 ICTC_SOURCE = "Ingersoll ICTC Solid Carbide Milling Catalog (CAT-033)"
@@ -44,7 +49,7 @@ def main() -> None:
         raise SystemExit(__doc__)
     dry = "--dry-run" in sys.argv
     rows, warnings = parse_group_tables(args[0], SOURCE)
-    for parse in (parse_chip_surfer, parse_named_tables, parse_qwiktwist):
+    for parse in (parse_chip_surfer, parse_named_tables, parse_qwiktwist, parse_ingersoll_turning):
         more_rows, more = parse(args[0], SOURCE)
         rows += more_rows
         warnings += more
@@ -66,6 +71,10 @@ def main() -> None:
         return
     db.table("cutting_data").delete().eq("brand", BRAND).execute()
     upsert_rows(db, "cutting_data", rows, CUTTING_DATA_KEY)
+    inserts, _ = parse_ingersoll_inserts(args[0], SOURCE)
+    print(f"{len(inserts)} insert / grade / ISO rows for {len({r['iso_code'] for r in inserts})} part numbers")
+    db.table("inserts").delete().eq("brand", BRAND).execute()
+    upsert_rows(db, "inserts", inserts, INSERTS_KEY)
 
 
 if __name__ == "__main__":
