@@ -517,8 +517,75 @@
           ? "Dashed bars are estimates: Seco doesn't list this material hardened, so CNCpal uses Seco's hardened group for this kind of steel. Treat them as a starting point."
           : "Dashed bars are estimates: that brand's catalog doesn't list this material, so CNCpal placed it in one of the brand's groups from the other brands' groups. Treat them as a starting point." }) : null,
         apps.length ? h("div", { class: "grid-apps" }, apps.map((a) => appCard(wnr, a, byApp[a], scale, hrc)))
-          : h("p", { class: "card empty", text: hrc ? `No brand prints speeds for this material ${hrc === AGED ? "aged" : `at ${hrc} HRC`}.` : "No brand prints cutting data for this material yet." }));
+          : h("p", { class: "card empty", text: hrc ? `No brand prints speeds for this material ${hrc === AGED ? "aged" : `at ${hrc} HRC`}.` : "No brand prints cutting data for this material yet." }),
+        compareSection(wnr, q, hrc, alive));
     } catch (err) { showError(view, err); }
+  }
+
+  // ---------- brand comparison ----------
+  // Per operation, each brand's suggested cutter for the material (brand_comparison): its catalog values where the
+  // brand lists the material, and beside them CNCpal's machinability estimate, worked out from the speeds the brand
+  // prints for the same grade on its other material groups, scaled by machinability %. Brands that don't list the
+  // material get the estimate only.
+  const EST_NOTE = "Estimated as calculated by CNCpal's material machinability coefficient and not in the catalog.";
+  const BASIS_CMP = { "catalog first choice": "Catalog first choice", "best grade fit": "Best grade fit",
+    "fastest catalog grade": "Fastest catalog grade", "machinability estimate": "Machinability estimate" };
+  function compareSection(wnr, q, hrc, alive) {
+    const box = h("section", { class: "card cmp", "aria-labelledby": "cmph" },
+      h("h2", { id: "cmph", text: "Compare brands" }),
+      h("p", { class: "loading", text: "Loading…" }));
+    api("brand_comparison", { p_wnr: wnr, p_hrc: hrc }).then((rows) => {
+      if (!alive()) return;
+      const byApp = {};
+      rows.forEach((r) => { (byApp[r.application] = byApp[r.application] || []).push(r); });
+      const apps = Object.keys(APPS).filter((a) => byApp[a]);
+      if (!apps.length) { box.replaceChildren(box.firstChild, h("p", { class: "empty", style: "margin:0", text: "No brand prints speeds this material could be estimated from." })); return; }
+      let cur = apps.includes(q.get("cmp")) ? q.get("cmp") : apps.includes("MILLING") ? "MILLING" : apps[0];
+      const body = h("div", { class: "cmp-body" });
+      const chips = h("div", { class: "chips", role: "group", "aria-label": "Operation" });
+      const paint = () => {
+        chips.replaceChildren(...apps.map((a) => h("button", { type: "button", class: "chip", "aria-pressed": String(a === cur),
+          text: APPS[a], onclick: () => { cur = a; paint(); } })));
+        body.replaceChildren(...cmpRows(byApp[cur], wnr, hrc));
+      };
+      paint();
+      box.replaceChildren(box.firstChild,
+        h("p", { class: "muted", style: "margin:0;max-width:880px", text: "One suggested cutter per brand: the brand's catalog pick for this material where it lists it, else the grade best supported by the estimate. Catalog speeds sit beside CNCpal's estimate for the same grade." }),
+        chips, body,
+        h("p", { class: "note-est", text: EST_NOTE + " Each estimate scales the speeds the brand prints for that grade on its other material groups by the ratio of this material's machinability % to each group's (C45 / 1045 = 100 %); feeds are the printed ones of those groups. Groups more than 4× apart in machinability are never used, so treat estimates as a starting point and confirm in a test cut." }));
+    }).catch((err) => { if (alive()) showError(box, err); });
+    return box;
+  }
+  function cmpRows(rows, wnr, hrc) {
+    rows.sort((a, b) => (b.catalog_listed - a.catalog_listed) || ((+b.cat_vc_median || +b.est_vc_median || 0) - (+a.cat_vc_median || +a.est_vc_median || 0)));
+    const range = (lo, med, hi) => med == null ? "—" : lo != null && hi != null && lo !== hi ? `${vc(med)} (${vc(lo)}–${vc(hi)})` : String(vc(med));
+    return rows.map((r) => {
+      const ft = r.feed_type === "hex" ? "fz" : r.feed_type;
+      const catFeed = fnRange(r.cat_fn_low, r.cat_fn_high, ft), estFeed = fnRange(r.est_fn_low, r.est_fn_high, ft);
+      const srcs = (r.est_source_codes || []);
+      return h("div", { class: "cmp-row" + (r.catalog_listed ? "" : " estimate") },
+        h("div", { class: "cmp-who" },
+          h("b", { text: brandShort(r.brand) }),
+          h("span", { class: "mono cmp-grade", title: r.grade, text: r.grade }),
+          h("span", { class: "small muted", text: [r.tool_family, BASIS_CMP[r.basis] || r.basis].filter(Boolean).join(" · ") })),
+        h("div", { class: "cmp-val" },
+          h("span", { class: "label", text: `Catalog Vc · ${vcUnit()}` }),
+          r.catalog_listed
+            ? [h("b", { class: "mono", text: range(r.cat_vc_low, r.cat_vc_median, r.cat_vc_high) }),
+               catFeed ? h("span", { class: "small mono", text: catFeed }) : null,
+               r.code_inferred ? h("span", { class: "small", style: "color:var(--est-ink)", text: "group placed by CNCpal" }) : null,
+               h("a", { class: "small", href: withHrc(`#/m/${encodeURIComponent(wnr)}/speeds?app=${encodeURIComponent(r.application)}&brand=${encodeURIComponent(r.brand)}`, hrc), text: "Catalog rows →" })]
+            : h("span", { class: "muted", text: "Not in this brand's catalog" })),
+        h("div", { class: "cmp-val cmp-est" },
+          h("span", { class: "label" }, `Estimated Vc · ${vcUnit()} `, h("span", { class: "est", text: "ESTIMATE" })),
+          r.est_vc_median != null
+            ? [h("b", { class: "mono", text: range(r.est_vc_low, r.est_vc_median, r.est_vc_high) }),
+               estFeed ? h("span", { class: "small mono", text: estFeed }) : null,
+               h("span", { class: "small muted", text: `from ${brandShort(r.brand)} group${srcs.length === 1 ? "" : "s"} ${srcs.slice(0, 4).join(", ")}${srcs.length > 4 ? ` +${srcs.length - 4}` : ""}` +
+                 (r.material_pct != null ? ` · material ${Math.round(r.material_pct)} %` : "") }),
+               r.est_same_class === false ? h("span", { class: "small", style: "color:var(--est-ink)", text: "from a neighbouring ISO class: the brand prints this grade for none of its groups in this material's class" }) : null]
+            : h("span", { class: "muted", text: "No comparable groups to estimate from" })));
+    });
   }
   function appCard(wnr, app, rows, scale, hrc) {
     rows.sort((a, b) => (b.vc_median_m_min || 0) - (a.vc_median_m_min || 0));
