@@ -44,6 +44,8 @@ python infer_material_codes.py   # layer 1: a brand's group for materials its ow
 python derive_parent_codes.py    # Sandvik's wider rows for a material's code: sub-group 0 (M1.0.Z.AQ for 304's M1.1.Z.AQ), the
                                  #   wrought group for a cast one (M1.0.Z.AQ for M1.0.C.UT), condition not specified (S2.0.Z.NS for
                                  #   S2.0.Z.AG), the bare group (N1.2); each used only in tables that print no row for the narrower code
+python sandvik_cmc_codes.py      # Sandvik's older CMC numbers (01.2, 30.21 ...) for every material, from its MC code: reaches the
+                                 #   tables printed by CMC number only (CoroDrill U, trepanning, turning starting values)
 python tool_codes.py             # one searchable row per brand and tool / insert code (search_tools, search_all)
 python material_names.py         # searchable names per material (validated per standard, plus trade names) for search_materials
 python widia_material_codes.py    # WIDIA's groups linked via Kennametal's (estimates included); its VDI 3323 threading groups via ISCAR's
