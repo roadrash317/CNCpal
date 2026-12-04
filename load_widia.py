@@ -13,6 +13,8 @@ import sys
 from cncpal_common import CUTTING_DATA_KEY, check_cutting_row, get_supabase, upsert_rows
 from infer_material_codes import fetch_all
 from widia_catalog import BRAND, parse_widia
+from widia_holemaking import parse_widia_holemaking
+from widia_turning import parse_widia_turning
 from widia_material_codes import copy_codes
 
 def main() -> None:
@@ -21,6 +23,12 @@ def main() -> None:
         raise SystemExit('Usage: python load_widia.py catalog.pdf "Catalog name" [--dry-run]')
     path, source = args
     rows, warnings = parse_widia(path, source)
+    r, w = parse_widia_holemaking(path, source)      # section C / D: drills, reamers, Top Cut 4, VariTap
+    rows, warnings = rows + r, warnings + w
+    # section E min / Start / max charts (ceramic / CBN / PCD, WMT, TopGroove, TopThread), on pages the
+    # Kennametal-layout parsers left unread
+    r, w = parse_widia_turning(path, source, skip_pages={x["page"] for x in rows})
+    rows, warnings = rows + r, warnings + w
     for w in warnings:
         print(f"⚠️ {w}")
     bad = [r for r in rows if check_cutting_row(r)]
