@@ -55,6 +55,8 @@ def _close(metric: float, inch: float, factor: float, tol: float) -> bool:
 
 def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
     where = f"page {page.number + 1}"
+    if "Insert selection" in page.get_text():
+        return [], []       # Minimaster head pages: indexable milling layout, read by seco_catalog.parse_seco_milling
     # the chapter tabs printed down the page edges ("Steel and cast iron"; right on odd pages, left on
     # even ones) share lines with table rows
     edge = page.rect.width - 45

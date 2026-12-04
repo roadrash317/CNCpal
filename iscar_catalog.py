@@ -152,7 +152,13 @@ def parse_speed_table_page(page: pymupdf.Page, prev: Optional[pymupdf.Page], sou
         if k is not None:
             tables.setdefault(k, []).append(r)
     if not tables:
-        return [], [f"{where}: speed table without grade names; skipped"]
+        # no grade-name lines at all: tables headed by tool name, or one tool's table; one table from just
+        # above the column header ("Material" / "ISO" line) to the end
+        hdr_y = max((y for y, ws in lines if y < rows[0][0] and any(w[4] in ("Material", "ISO", "Tensile") for w in ws)
+                     and rows[0][0] - y < 80), default=None)
+        if hdr_y is None:
+            return [], [f"{where}: speed table without grade names; skipped"]
+        blocks, tables = [[hdr_y - 25]], {0: rows}
     title = _title(lines) or f"{_section(page)} user guide".strip()
     app, op = _application(page, default_app, title)
     out, warnings = [], []
@@ -162,6 +168,42 @@ def parse_speed_table_page(page: pymupdf.Page, prev: Optional[pymupdf.Page], sou
         r, w = _speed_table(trows, head, where, title, (app, op), source, page.number + 1)
         out, warnings = out + r, warnings + w
     return out, warnings
+
+
+DIM_WORDS = {"LS", "OAL", "PL", "RE", "DC", "APMX", "LCF", "LU", "LH", "DCONMS", "BD", "HB", "HRC", "ISCAR", "ASTM", "DIN",
+             "AISI/SAE/", "AISI/SAE", "ISO", "W.-NR.", "CHW", "KAPR", "FHA", "LPR", "TP", "MAX", "MIN"}
+HEAD_WORDS = {"speed", "v", "vc", "m/min", "[m/min]", "fz", "feed", "mm/t", "(min)", "(max)", "cutting", "starting",
+              "range", "coolant", "[mm/tooth]", "mm/tooth", "tensile", "hardness", "material", "strength", "typical",
+              "materials", "no.", "group", "sfm", "(sfm)", "/", "-", "&", "and"}
+
+
+def _tool_headings(head, vc_cols, metric, title, top: float) -> List[List[str]]:
+    """Tables headed by tool rather than grade ('MM-TS', 'MM-GRIT K-TYPE'): the words stacked over each speed
+    column. A table with a single speed column and no heading is the tool named in its title ('Average
+    Cutting Data for ECP-H7...'). Solid tools are stored under their series name in place of a grade."""
+    out: List[List[str]] = [[] for _ in vc_cols]
+    if {w[4] for w in head} & {"Carbide", "Cermet"}:
+        return out      # columns per cutting material (H-REAM: Carbide / Coated Carbide / Cermet / PCD / CBN): not a tool heading
+    # dashes in empty feed cells make feed columns look like speed columns: keep the ones under a speed heading
+    speed_x = [_cx(w) for w in head if w[4] in ("Speed", "m/min", "[m/min]", "vc")]
+    if speed_x:
+        metric = [k for k in metric if min(abs(vc_cols[k] - x) for x in speed_x) < 20] or metric
+    words = [w for w in head if w[1] > top - 50 and w[4].lower() not in HEAD_WORDS
+             and w[4].upper().rstrip("˚°") not in DIM_WORDS and re.search(r"[A-Z]{2}", w[4])]
+    by_col: Dict[int, list] = {}
+    for w in words:     # headings are centred over a speed column and its feed columns: the speed column at or left of it
+        left = [j for j in metric if vc_cols[j] <= _cx(w) + 15]
+        k = max(left, key=lambda j: vc_cols[j], default=None)
+        if k is not None and _cx(w) - vc_cols[k] < 70:
+            by_col.setdefault(k, []).append(w)
+    for k, ws in by_col.items():
+        out[k] = [" ".join(w[4] for w in sorted(ws, key=lambda w: (round(w[1] / 4), w[0])))]
+    if not any(out) and len(metric) == 1 and title:
+        name = re.sub(r"^.*?\b(?:Data|Conditions|Recommendations|Parameters)\s+for\s+", "", title).rstrip(". ")
+        name = re.sub(r"\.\.\.$|…$", "", name).strip()
+        if name and name != title and re.search(r"\b[A-Z]{2,}[\w-]*\d|\b[A-Z]{2,}-[A-Z]{2,}", name):     # a tool code
+            out[metric[0]] = [name]
+    return out
 
 
 def _speed_table(rows, head, where, title, app_op, source, page_no) -> Tuple[List[Dict], List[str]]:
@@ -179,6 +221,8 @@ def _speed_table(rows, head, where, title, app_op, source, page_no) -> Tuple[Lis
         parts = sorted((w for w in names if min(metric, key=lambda c: abs(vc_cols[c] - _cx(w))) == k),
                        key=lambda w: (w[1], w[0]))
         grades[k] = split_grades("".join(w[4] for w in parts))
+    if not any(grades):
+        grades = _tool_headings(head, vc_cols, metric, title, rows[0][0])
     if not any(grades):
         return [], [f"{where}: speed table without grade names; skipped"]
     missing = [round(vc_cols[k]) for k in metric if not grades[k]]

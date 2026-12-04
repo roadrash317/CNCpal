@@ -167,9 +167,14 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                 g += 1
             group_of.append(g)
         if g + 1 != max(len(zns), 1):
-            if len(zns) > 1 or g:
+            # inch fractions ("1 1/4") hide where the next group starts: each column's flute count from its own
+            # printed numbers, Zn = vf / (n x fz), snapped to the Zn values printed over the table
+            by_numbers = _zn_by_numbers(band, nlines, cols, gap, label_x, zns) if len(zns) > 1 else None
+            if by_numbers is None and (len(zns) > 1 or g):
                 warnings.append(f"{where}: {tools}: {g + 1} column groups for {len(zns)} flute counts; skipped")
                 continue
+            if by_numbers is not None:
+                group_of = by_numbers
         ap_x = next((_cx(w) for y, ws in band if y <= hdr[0] + 2 for w in ws if w[4] == "ap"), None)
         vc_x0 = next((w[0] for y, ws in band if y <= hdr[0] + 2 for w in ws if w[4].startswith("vc")), 200) - 15
         ae_x = next((_cx(w) for y, ws in band if y <= hdr[0] + 2 for w in ws if w[4] == "ae"), None)
@@ -192,6 +197,8 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             # the coolant / nominal speed line sits between the rpm and fz lines; the SMG may be
             # printed a little above the rpm line, so the block starts just after the previous one
             block = [(y, ws) for y, ws in band if max(prev + 12, ny - 6) <= y < nxt - 6]
+            if any(w[4] in ("Feed/tooth", "RPM") for y, ws in block for w in ws):
+                continue        # the page legend ("fz [in] = Feed/tooth, vf [in/min] = Feed rate"), not a row
             fz_ws = next((ws for y, ws in block if any(w[4] == "fz" for w in ws)), None)
             vf_ws = next((ws for y, ws in block if any(w[4] == "vf" for w in ws)), None)
             if fz_ws is None or vf_ws is None:
@@ -280,6 +287,38 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                         "source": source, "page": page.number + 1,
                     })
     return rows, warnings
+
+
+def _zn_by_numbers(band, nlines, cols, gap, label_x, zns) -> Optional[List[int]]:
+    """Index into zns per column from the first block's rpm, fz and vf lines (vf = n x fz x Zn), or None
+    when a column can't be matched within 15 % or the flute counts don't run left to right."""
+    def cells(ws):
+        out = [None] * len(cols)
+        for w in ws:
+            if w[0] <= label_x + 20 or not NUM_RE.match(w[4]):
+                continue
+            k = min(range(len(cols)), key=lambda i: abs(cols[i][0] - _cx(w)))
+            if abs(cols[k][0] - _cx(w)) <= gap / 2:
+                out[k] = float(w[4])
+        return out
+    ny = nlines[0][0]
+    nxt = nlines[1][0] if len(nlines) > 1 else 10_000
+    fz_ws = next((ws for y, ws in band if ny < y < nxt and any(w[4] == "fz" for w in ws)), None)
+    vf_ws = next((ws for y, ws in band if ny < y < nxt and any(w[4] == "vf" for w in ws)), None)
+    if fz_ws is None or vf_ws is None:
+        return None
+    n, fz, vf = cells(nlines[0][1]), cells(fz_ws), cells(vf_ws)
+    zs = [float(z) for z in zns]
+    out = []
+    for a, b, c in zip(n, fz, vf):
+        if not a or not b or not c:
+            return None
+        z = c / (a * b)
+        i = min(range(len(zs)), key=lambda j: abs(zs[j] - z))
+        if abs(zs[i] - z) > 0.15 * zs[i] + 0.5 or (out and i < out[-1]):
+            return None
+        out.append(i)
+    return out
 
 
 def parse_niagara(path: str, source: str) -> Tuple[List[Dict], List[str]]:
