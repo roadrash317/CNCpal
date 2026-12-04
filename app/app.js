@@ -311,8 +311,10 @@
 
   function searchView(q, alive) {
     let query = q.get("q") || "";
-    const input = h("input", { id: "q", type: "search", value: query, autocomplete: "off",
-      placeholder: "4140, 316L, Inconel 718, CNMG120408-PM, SD205A …", "aria-label": "Material or tool code" });
+    const input = h("input", { id: "q", type: "search", value: query, autocomplete: "off", spellcheck: "false",
+      placeholder: "4140, 316L, Inconel 718, CNMG120408-PM, SD205A …", "aria-label": "Material or tool code",
+      role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": "ac-list" });
+    const acList = h("ul", { id: "ac-list", class: "ac-list", role: "listbox", "aria-label": "Suggestions", hidden: "" });
     const heading = h("h2", { class: "label", id: "res", style: "font-size:14px;letter-spacing:.06em;text-transform:uppercase" });
     const list = h("div", { class: "card results", "aria-labelledby": "res" });
     const tries = ["4140", "316L", "Inconel 718", "Ti-6Al-4V", "CNMG120408PM", "SD205A-0840", "04138236"];
@@ -322,9 +324,11 @@
         h("p", { class: "lead", text: "Type a material name — AISI, EN / DIN, W.-Nr., UNS, JIS or a trade name — or a tool or insert code from any brand. CNCpal finds it and lines up the catalog speeds and feeds." })),
       h("form", { style: "display:flex;flex-direction:column;gap:8px", onsubmit: (e) => e.preventDefault() },
         h("label", { for: "q", class: "label", text: "Material or tool code" }),
-        h("div", { class: "search" },
-          h("svg", {}),
-          input),
+        h("div", { class: "ac" },
+          h("div", { class: "search" },
+            h("svg", {}),
+            input),
+          acList),
         h("div", { class: "tries" }, h("span", { text: "Try" }),
           tries.map((t) => h("button", { type: "button", class: "pill", text: t, onclick: () => { input.value = t; run(); } })))),
       h("section", { style: "display:flex;flex-direction:column;gap:12px;max-width:980px" }, heading, list,
@@ -338,6 +342,7 @@
       history.replaceState(null, "", "#/?" + new URLSearchParams({ q: query }).toString());
       const mine = ++seq;
       if (query.trim().length < 2) { heading.textContent = "Type at least 2 characters"; list.replaceChildren(); return; }
+      setActive(-1);
       heading.textContent = "Searching…";
       try {
         const rows = await api("search_all", { q: query, max_results: 12 });
@@ -356,9 +361,80 @@
         }
         if (mine !== seq || !alive()) return;
         list.replaceChildren(...rows.map((r, i) => resultRow(r, details[r.id], i)));
+        suggest(rows.slice(0, 8), details);
       } catch (err) { if (mine === seq) showError(list, err); }
     }
-    input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 180); });
+    // autocomplete dropdown: the best matches under the box; arrows move, Enter opens, Esc closes
+    let items = [], active = -1;
+    function openList(open) {
+      const show = open && items.length > 0 && document.activeElement === input;
+      acList.hidden = !show;
+      input.setAttribute("aria-expanded", String(show));
+      if (!show) setActive(-1);
+    }
+    function setActive(i) {
+      active = i;
+      items.forEach((li, j) => li.setAttribute("aria-selected", String(j === i)));
+      if (i >= 0) { input.setAttribute("aria-activedescendant", items[i].id); items[i].scrollIntoView({ block: "nearest" }); }
+      else input.removeAttribute("aria-activedescendant");
+    }
+    function marked(text, q) {   // the typed text in bold where it occurs in the name
+      const i = text.toLowerCase().indexOf(q.trim().toLowerCase());
+      if (!q.trim() || i < 0) return [text];
+      const n = q.trim().length;
+      return [text.slice(0, i), h("mark", { text: text.slice(i, i + n) }), text.slice(i + n)].filter((x) => x !== "");
+    }
+    function suggest(rows, details) {
+      items = rows.map((r, i) => {
+        let href, tag, name, side, sub;
+        if (r.kind === "material") {
+          const m = details[r.id];
+          const nm = m ? matName(m) : { name: r.label, label: "" };
+          href = "#/m/" + encodeURIComponent(r.id);
+          tag = h("span", { class: "tag tag-mat", text: "MAT" });
+          name = nm.name;
+          sub = [nm.label, m && wnrOf(m) && nm.label !== "W.-Nr." ? `W.-Nr. ${m.wnr}` : "", m ? family(m.family) : ""].filter(Boolean).join(" · ");
+          side = r.matched_name && r.matched_name.toLowerCase() !== String(name).toLowerCase() ? `matched ${r.matched_name}` : "";
+        } else {
+          href = "#/t/" + encodeURIComponent(r.brand) + "/" + encodeURIComponent(r.label);
+          tag = h("span", { class: "tag tag-tool", text: "TOOL" });
+          name = r.label;
+          sub = brandShort(r.brand);
+          side = "";
+        }
+        const li = h("li", { id: `ac-${i}`, class: "ac-item", role: "option", "aria-selected": "false" },
+          tag, h("span", { class: "ac-text" }, h("span", { class: "ac-name mono" }, marked(String(name), query)),
+            h("span", { class: "ac-sub", text: sub })),
+          side ? h("span", { class: "ac-side small muted", text: side }) : null);
+        li.dataset.href = href;
+        li.addEventListener("pointerdown", (e) => e.preventDefault());   // keep focus in the box
+        li.addEventListener("click", () => { location.hash = href; });
+        li.addEventListener("pointermove", () => { if (active !== i) setActive(i); });
+        return li;
+      });
+      acList.replaceChildren(...items);
+      openList(true);
+    }
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (acList.hidden) { openList(true); if (acList.hidden) return; }
+        e.preventDefault();
+        const n = items.length, d = e.key === "ArrowDown" ? 1 : -1;
+        setActive(active < 0 ? (d > 0 ? 0 : n - 1) : (active + d + n) % n);
+      } else if (e.key === "Enter" && !acList.hidden && active >= 0) {
+        e.preventDefault();
+        location.hash = items[active].dataset.href;
+      } else if (e.key === "Escape" && !acList.hidden) {
+        e.preventDefault();
+        openList(false);
+      }
+    });
+    input.addEventListener("focus", () => openList(true));
+    input.addEventListener("blur", () => openList(false));
+    input.addEventListener("input", () => {
+      if (input.value.trim().length < 2) { items = []; acList.replaceChildren(); openList(false); }
+      clearTimeout(timer); timer = setTimeout(run, 150);
+    });
     rerender = () => run();
     input.focus();
     if (query) run(); else { input.value = ""; heading.textContent = "Type at least 2 characters"; }
