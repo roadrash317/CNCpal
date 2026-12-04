@@ -124,7 +124,9 @@
   async function api(fn, params, offset) {
     const r = await fetch(`${CFG.supabaseUrl}/rest/v1/rpc/${fn}` + (offset ? `?offset=${offset}` : ""), {
       method: "POST",
-      headers: { "Content-Type": "application/json", apikey: CFG.anonKey, Authorization: `Bearer ${CFG.anonKey}` },
+      // a legacy anon key is a JWT and also goes in Authorization; a publishable key (sb_publishable_...) only in apikey
+      headers: Object.assign({ "Content-Type": "application/json", apikey: CFG.anonKey },
+        /^eyJ/.test(CFG.anonKey) ? { Authorization: `Bearer ${CFG.anonKey}` } : {}),
       body: JSON.stringify(params || {})
     });
     if (!r.ok) {
