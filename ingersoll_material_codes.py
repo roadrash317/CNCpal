@@ -19,6 +19,7 @@ import sys
 from cncpal_common import get_supabase, upsert_rows
 from infer_material_codes import fetch_all
 from ingersoll_catalog import CLASSES, CS_CLASSES, ICTC_CLASSES
+from add_materials import STANDARD_SOURCE
 
 BRAND = "Ingersoll"
 SOURCE = "VDI 3323 groups (ISCAR's group list; Ingersoll numbers them the same)"
@@ -74,7 +75,8 @@ def copy_codes(db, dry: bool = False) -> int:
                                  brand="ISCAR")]
     print(f"{len(rows)} Ingersoll material links, {len(groups)} groups")
     if not dry:
-        db.table("material_codes").delete().eq("brand", BRAND).execute()
+        db.table("material_codes").delete().eq("brand", BRAND) \
+            .neq("source", STANDARD_SOURCE).execute()     # add_materials.py's rows (non-metals ...) stay
         db.table("brand_material_groups").delete().eq("brand", BRAND).execute()
         upsert_rows(db, "brand_material_groups", groups, ["brand", "scheme", "code"])
         upsert_rows(db, "material_codes", rows, ["brand", "scheme", "code", "wnr"])
