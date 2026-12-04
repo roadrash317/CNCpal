@@ -18,6 +18,7 @@ import sys
 
 from cncpal_common import get_supabase, upsert_rows
 from infer_material_codes import fetch_all
+from add_materials import STANDARD_SOURCE
 
 BRAND = "Hertel"
 SOURCE = "Hertel class -> VDI 3323 / ISCAR group crosswalk"
@@ -97,7 +98,8 @@ def main() -> None:
         print(f"⚠️ no mapping for {missing}")
     if dry:
         return
-    db.table("material_codes").delete().eq("brand", BRAND).eq("method", "crosswalk").execute()
+    db.table("material_codes").delete().eq("brand", BRAND).eq("method", "crosswalk") \
+        .neq("source", STANDARD_SOURCE).execute()     # add_materials.py's rows (non-metals ...) stay
     upsert_rows(db, "material_codes", rows, ["brand", "scheme", "code", "wnr"])
 
 

@@ -18,6 +18,7 @@ N5 / N6, Seco TS1-TS3 / TP1-TP3 (plain, carbon-fibre and glass-fibre thermosets 
 Materials", Sandvik O7.0.S.UT graphite) and no brand's material list names one. They are keyed "NM-" + the
 ISO 1043 abbreviation (NM-PA6, NM-POM) or a short name (NM-CFRP, NM-GRAPHITE). High-silicon cast aluminium
 (A390, Si 16-18 %) is added for ISCAR / WIDIA / Ingersoll 25 and Seco N3, keyed by UNS number.
+Ferritic malleable iron EN-GJMB-300-6 and ASTM A47 grade 35018 (Sandvik CMC 07.1, VDI 19): no brand lists one.
 Cast cobalt alloys Stellite 6 and 21 (Seco's S2 reference material) are keyed by UNS number.
 Kennametal / WIDIA N7 ("MMCs (Aluminium-Based Metal Matrix Composites)") and N8 ("Tin Alloys, Cast: ASTM B23,
 Alloys 1, 2, 3, 11", Kennametal Master Catalog 2018 Vol. 1 pp. 365 and 41): particle-reinforced aluminium,
@@ -75,6 +76,10 @@ HIGH_SI_AL = [("A13900", "A390.0", "AlSi17Cu4Mg", "hypereutectic cast aluminium,
 MMC = [("MMC-A359-SIC-20P", "A359 / SiC / 20p, cast aluminium matrix composite", ["Duralcan F3S.20S", "AlSiC"]),
        ("MMC-6061-AL2O3-20P", "6061 / Al2O3 / 20p, wrought aluminium matrix composite", ["Duralcan W6A.20A"]),
        ("MMC-2124-SIC-25P", "2124 / SiC / 25p, wrought aluminium matrix composite", ["2124/SiC/25p"])]
+# ferritic malleable iron (Sandvik CMC 07.1 "Malleable cast iron: Ferritic (short chipping)", ISCAR / WIDIA /
+# Ingersoll VDI 19, Hertel "Malleable Cast Iron, Ferritic"): only EN-GJMB-350-10 was listed by any brand
+MALLEABLE_F = [("EN-GJMB-300-6", "EN-GJMB-300-6", "", "ferritic blackheart malleable iron, EN 1562: Rm 300 MPa, A 6 %"),
+               ("UNS F22400", "", "F22400", "ferritic malleable iron, ASTM A47 grade 35018: Rm 365 MPa, A 18 %")]
 # cast cobalt-based alloys (Seco S2 reference material: Stellite 21)
 COBALT = [("R30006", "Stellite 6", "Co-28Cr-4.5W-1.2C"), ("R30021", "Stellite 21", "Co-27Cr-5.5Mo-2.8Ni-0.25C")]
 BABBITT = [("L13910", "1", "Sn 91, Sb 4.5, Cu 4.5"), ("L13890", "2", "Sn 89, Sb 7.5, Cu 3.5"),
@@ -102,6 +107,9 @@ GROUPS = {
     "cast_cobalt": [("Kennametal", "group", "S3"), ("Widia", "group", "S3"), ("Seco Tools", "SMG", "S2"),
                     ("Sandvik Coromant", "MC", "S3.0.C.NS")] + _VDI("35"),
     "hard_rubber": [("Kennametal", "group", "N5"), ("Widia", "group", "N5")] + _VDI("30") + _ALL_NM,
+    "ferritic_malleable": [("Sandvik Coromant", "MC", "K1.1.C.NS"), ("Sandvik Coromant", "CMC", "07.1"),
+                           ("Kennametal", "group", "K2"), ("Widia", "group", "K2"), ("Seco Tools", "SMG", "K3"),
+                           ("Hertel", "group", "Malleable Cast Iron, Ferritic")] + _VDI("19"),
     "aluminium_mmc": [("Kennametal", "group", "N7"), ("Widia", "group", "N7")],
     "tin_babbitt": [("Kennametal", "group", "N8"), ("Widia", "group", "N8")],
     "high_si_aluminium": [("Kennametal", "group", "N3"), ("Widia", "group", "N3"), ("Seco Tools", "SMG", "N3"),
@@ -122,6 +130,9 @@ WHY = {
                         "carbon-fibre), VDI 29 (fibre plastics)",
     "graphite": "graphite: Kennametal / WIDIA N6, Sandvik O7.0.S.UT (graphite), Niagara graphite",
     "hard_rubber": "hard rubber: Kennametal / WIDIA N5 (rubbers), VDI 30 (hard rubber)",
+    "ferritic_malleable": "ferritic malleable iron: Sandvik K1.1.C.NS / CMC 07.1 (ferritic, short chipping), VDI 19 "
+                          "(malleable ferritic), Hertel malleable ferritic; Kennametal / WIDIA K2, Seco K3 as for "
+                          "EN-GJMB-350-10",
     "tp_carbon_composite": "carbon-fibre thermoplastic: Kennametal / WIDIA N6 (CFRP), Seco TP2 (thermoplastic "
                            "carbon-fibre), VDI 29 (fibre plastics), Niagara CFRP thermoplast",
     "tp_glass_composite": "glass-fibre thermoplastic: Kennametal / WIDIA N5 (fibreglass), Seco TP3 (thermoplastic "
@@ -160,6 +171,9 @@ def entries() -> List[Dict]:
              "note": note} for uns, aa, alloy, note in HIGH_SI_AL]
     out += [{"wnr": key, "alloy": name, "trade": "; ".join(trade), "kind": "aluminium_mmc", "family": "aluminium_mmc",
              "note": "particle-reinforced aluminium matrix composite"} for key, name, trade in MMC]
+    out += [{"wnr": key, "en": en, "uns": uns, "alloy": "" if en else "ASTM A47 grade 35018",
+             "trade": "" if en else "A47 35018; Grade 35018", "kind": "ferritic_malleable", "family": "malleable_iron",
+             "note": note} for key, en, uns, note in MALLEABLE_F]
     out += [{"wnr": f"UNS {uns}", "uns": uns, "alloy": f"{trade} ({chem})", "trade": trade, "kind": "cast_cobalt",
              "family": "cobalt_base", "note": "cast cobalt-chromium alloy"} for uns, trade, chem in COBALT]
     out += [{"wnr": f"UNS {uns}", "uns": uns, "alloy": f"Tin babbitt, ASTM B23 alloy {no} ({chem})",
