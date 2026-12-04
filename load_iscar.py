@@ -1,6 +1,8 @@
 """Load ISCAR materials and cutting data.
 
-Usage: python load_iscar.py catalog.pdf [catalog.pdf ...] [--dry-run] [--materials-only]
+Usage: python load_iscar.py catalog.pdf [catalog.pdf ...] [--dry-run] [--materials-only] [--keep-existing]
+
+--keep-existing: upsert only, without replacing all ISCAR rows (when only some catalogs are at hand)
 
 Pass the catalogs in order of preference: the same user-guide table is often printed in several
 catalogs (e.g. the turning speeds in both the Turning and the Miniature Parts catalog), and a table
@@ -147,6 +149,10 @@ def main() -> None:
         return
 
     db = get_supabase()
+    if "--keep-existing" in sys.argv:
+        # only some catalogs at hand: update their rows, leave the other catalogs' rows and the materials alone
+        upsert_rows(db, "cutting_data", rows, CUTTING_DATA_KEY)
+        return
     store_materials(db, materials, groups, codes)
     # ISCAR's rows all come from this loader: replace them, so a table read differently drops its old rows
     db.table("cutting_data").delete().eq("brand", BRAND).execute()

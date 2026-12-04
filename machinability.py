@@ -17,7 +17,11 @@ Grade fit % (best grade = 100)
   speed the brand recommends them at; it says nothing about toughness or price.
 
 Only catalog-listed codes are used (no inferred ones), so every number traces back to printed speeds;
-WIDIA's codes, copied from Kennametal's identical group system, are the one exception.
+WIDIA's codes, copied from Kennametal's identical group system, are the one exception. Ingersoll and Hertel
+print no material lists, so their groups are indexed against the group C45 was inferred into, and those
+indices are used only for estimates (they never feed a material's machinability %).
+
+Afterwards the cutting_speed_summary view behind machinability_estimates / brand_comparison is refreshed.
 
 Usage: python machinability.py [--dry-run]
 """
@@ -31,7 +35,9 @@ from infer_material_codes import fetch_all
 
 REFERENCE_WNR = "1.0503"
 MIN_COMPARISONS = 10
-SCHEMES = {"Kennametal": "group", "Seco Tools": "SMG", "Widia": "group", "ISCAR": "group"}
+SCHEMES = {"Kennametal": "group", "Seco Tools": "SMG", "Widia": "group", "ISCAR": "group",
+           "Ingersoll": "group", "Hertel": "group"}
+INFERRED_REFERENCE = ("Ingersoll", "Hertel")   # no material list: reference group inferred
 
 Code = Tuple[str, str, str]   # (brand, scheme, code)
 
@@ -142,8 +148,10 @@ def _grade_contexts(cutting: Iterable[Dict]):
     return ctx
 
 
-def compute(cutting: List[Dict], material_codes: List[Dict]):
+def compute(cutting: List[Dict], material_codes: List[Dict], extra_refs: Iterable[Dict] = ()):
     ref_codes = collections.defaultdict(set)
+    for c in extra_refs:
+        ref_codes[c["brand"]].add((c["brand"], c["scheme"], c["code"]))
     codes_by_wnr = collections.defaultdict(list)
     for c in material_codes:
         code = (c["brand"], c["scheme"], c["code"])
@@ -168,7 +176,9 @@ def main() -> None:
     # WIDIA prints no material list but uses Kennametal's groups verbatim; its codes are copied from
     # Kennametal's list (see load_widia.py), so they count like catalog codes here
     codes += fetch_all(db, "material_codes", "brand,scheme,code,wnr", brand="Widia")
-    code_rows, mat_rows, fit_rows = compute(cutting, codes)
+    extra_refs = [c for b in INFERRED_REFERENCE
+                  for c in fetch_all(db, "material_codes", "brand,scheme,code", brand=b, wnr=REFERENCE_WNR)]
+    code_rows, mat_rows, fit_rows = compute(cutting, codes, extra_refs)
     print(f"{len(cutting)} cutting rows -> {len(code_rows)} group indices, {len(mat_rows)} material values "
           f"({sum(r['condition'] == 'hardened' for r in mat_rows)} hardened), {len(fit_rows)} grade fits")
     if dry:
@@ -178,6 +188,7 @@ def main() -> None:
                              ("grade_fit", fit_rows, ["brand", "scheme", "code", "application", "grade"])):
         db.table(table).delete().neq("brand" if table != "material_machinability" else "wnr", "").execute()
         upsert_rows(db, table, rows, key)
+    db.rpc("refresh_cutting_speed_summary").execute()
 
 
 if __name__ == "__main__":
