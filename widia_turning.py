@@ -23,6 +23,11 @@ GROUP_RE = re.compile(r"^\d(?:/\d)?$")
 SKIP = {"Material", "Group", "Cutting", "Speed", "vc", "m/min", "—", "ISO"}
 
 
+# hand-checked misprints (page, grade, printed max) -> max. WMT grooving p1075, N2-N6: the WU10PT / WU25PT
+# max column prints 80, copied from the WU10HT block beside it; N1 of the same grade gives the real max
+MAX_FIXES = {(1075, "WU10PT", 80.0): 160.0, (1075, "WU25PT", 80.0): 130.0}
+
+
 def num(t: str) -> float:
     return float(t.replace(",", "."))
 
@@ -119,6 +124,12 @@ def parse_triple_page(page: pymupdf.Page, source: str, application: str, family:
             if not (a and b and c and NUM_RE.match(a) and NUM_RE.match(c)):
                 continue
             vs = [num(a), num(b) if NUM_RE.match(b) else None, num(c)]
+            fix = MAX_FIXES.get((page.number + 1, g, vs[2]))
+            misprint = {}
+            if fix and vs[2] < vs[0]:
+                misprint = {"misprint": {"note": f"max printed {vs[2]:g}, copied from the next grade's column; "
+                                                 f"{fix:g} as in N1", "printed": {"vc_at_fn_max_m_min": vs[2]}}}
+                vs[2] = fix
             if vs[2] < vs[0]:
                 warnings.append(f"{where}: {letter}{grp} {g}: speeds out of order; max used")
             for n in grp.split("/"):
@@ -132,7 +143,7 @@ def parse_triple_page(page: pymupdf.Page, source: str, application: str, family:
                     "fn_min_mm_rev": fr[0] if fr else None, "fn_mid_mm_rev": None, "fn_max_mm_rev": fr[1] if fr else None,
                     "vc_at_fn_min_m_min": vs[0], "vc_at_fn_mid_m_min": vs[1], "vc_at_fn_max_m_min": vs[2],
                     "ap_mm": (ap or {}).get(g, (None, None))[1],
-                    "modifiers": {"speed_note": "cutting speed min / starting value / max"}
+                    "modifiers": {"speed_note": "cutting speed min / starting value / max"} | misprint
                                  | ({"ap_range_mm": list(ap[g])} if ap and g in ap else {})
                                  | ({"printed_group": f"{letter}{grp}"} if "/" in grp else {}),
                     "source": source, "page": page.number + 1})

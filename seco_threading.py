@@ -30,6 +30,8 @@ GRADE_RE = re.compile(r"^(?:CP|TP|CM|CX|MP|F|T|TH|TX|CBN)\d{2,4}[A-Z]?$")
 SECTIONS = [("Thread tapping", "TAPPING"), ("Thread milling", "MILLING"), ("MDT", "GENERAL TURNING"),
             ("Thread turning", "THREAD TURNING")]
 VC_TOL, FZ_TOL = 0.08, 0.15
+# hand-checked: pages where a row prints its m/min and sf/min the wrong way round (T35 p261 K4: 49 | 15)
+SWAPPED = {(261, "vc")}
 
 
 def num(t: str) -> float:
@@ -125,6 +127,8 @@ def parse_threading_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], L
             if not (NUM.match(m) and NUM.match(i)):
                 continue
             mv, iv = num(m), num(i)
+            if (page.number + 1, kind) in SWAPPED and abs(iv * 3.28084 - mv) <= VC_TOL * max(iv * 3.28084, mv):
+                mv, iv = iv, mv      # printed sf/min first, m/min second
             ok = (abs(mv * 3.28084 - iv) <= VC_TOL * max(mv * 3.28084, iv)) if kind == "vc" else \
                  (abs(mv / 25.4 - iv) <= FZ_TOL * max(mv / 25.4, iv) + 1e-6)
             if not ok:

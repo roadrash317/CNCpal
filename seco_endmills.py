@@ -35,6 +35,9 @@ NUM = r"(?:\d+(?:[.,]\d+)?|[.,]\d+)"
 METRIC_NUM = INCH_NUM = re.compile(rf"^{NUM}$")
 VC_RE = re.compile(rf"^({NUM})\s*\(({NUM})\s*[—–-]\s*({NUM})\)$")
 VC_SFM_TOL = 0.08       # Seco rounds sf/min
+# hand-checked: tables whose inch columns are misprinted (JC877 slot milling p601: the inch fz repeat the
+# metric numbers and the second speed line, 115 (92-130), isn't sf/min); metric values are used alone
+METRIC_ONLY = {(601, "JC877", "Slot milling")}
 FZ_INCH_TOL = 0.12      # inch fz printed to 2 significant figures (0.00019 for 0,0048)
 
 
@@ -123,7 +126,11 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                 warnings.append(f"{where}: {tool} {operation} {smg}: target speed {vc[1]:g} outside its range "
                                 f"{vc[0]:g}-{vc[2]:g} (misprint); max used")
             speed_note = {}
-            if vc_in is None or not all(_close(a, b, 3.28084, VC_SFM_TOL) for a, b in zip(vc, vc_in)):
+            if (page.number + 1, tool, operation) in METRIC_ONLY:
+                # hand-checked: the inch columns repeat the metric feeds and the second speed line isn't sf/min
+                vc_in = None
+                speed_note = {"speed_note": "the catalog's inch columns are misprinted here; metric values used"}
+            elif vc_in is None or not all(_close(a, b, 3.28084, VC_SFM_TOL) for a, b in zip(vc, vc_in)):
                 if vc_in is not None and all(a * 3.28084 <= b * 1.1 for a, b in zip(vc, vc_in)):   # 10 %: values are rounded
                     # every m/min value is at or below its sf/min twin: run the lower, metric speeds. A faster
                     # side or slot milling speed than the catalog's lower figure risks breaking the end mill
@@ -142,7 +149,8 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                 fz_in = cell(i_ws, cx, INCH_NUM, gap / 2)
                 if fz is None:
                     continue
-                if fz_in is None or not _close(num(fz), num(fz_in), 1 / 25.4, FZ_INCH_TOL):
+                if (page.number + 1, tool, operation) not in METRIC_ONLY and \
+                        (fz_in is None or not _close(num(fz), num(fz_in), 1 / 25.4, FZ_INCH_TOL)):
                     warnings.append(f"{where}: {tool} {operation} {smg} DC {dc:g}: fz {fz} doesn't match "
                                     f"inch {fz_in}; cell skipped")
                     continue

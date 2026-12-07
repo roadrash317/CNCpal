@@ -23,6 +23,11 @@ INT_RE = re.compile(r"^\d{2,5}$")      # SFM reaches 5 digits (aluminium: 10825)
 SFM_TOL = 0.07          # Seco rounds SFM (e.g. 820 m/min printed as 2650 sfm); allow 7 %
 
 
+# hand-checked: (page, representative insert) whose SFM columns don't belong to the metric feeds
+# (p110: inch feeds 0.004 / 0.008 / 0.012 under metric 0,1 / 0,15 / 0,2), so the metric speeds are used alone
+TRUST_METRIC = {(110, "CNMG120408-MF1")}
+
+
 def num(t: str) -> float:
     return float(t.replace(",", "."))
 
@@ -105,6 +110,8 @@ def parse_turning_tables(page: pymupdf.Page, source: str, application: str = "GE
                     continue
                 bad = [(m[4], s[4]) for _, m, s in pairs if m[4] not in DASHES
                        and abs(num(m[4]) * 3.28084 - num(s[4])) > max(SFM_TOL * num(s[4]), 20)]
+                if bad and (page.number + 1, rep) in TRUST_METRIC:
+                    bad = []     # the SFM columns sit under different feed headings than the metric ones
                 if bad:
                     warnings.append(f"{where}: {rep} {smg}: m/min and SFM disagree {bad[:2]}; row skipped")
                     continue
