@@ -28,6 +28,8 @@ BLOCK_RE = re.compile(r"^(ROUGH|SEMI-FINISH|FINISH|SLOT|HSM|H\.S\.M|PROFIL|TROCH
 
 
 def _rng(t: str) -> Optional[Tuple[float, float]]:
+    # misprint '0.1-015' (decimal point dropped: Aluminum Machining p105, Milling p124) -> '0.1-0.15'
+    t = re.sub(r"^(\d?\.\d+)-0(\d+)$", r"\1-0.\2", t)
     m = RNG_RE.match(t)
     return (float(m.group(1)), float(m.group(2))) if m else None
 

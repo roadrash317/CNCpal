@@ -31,6 +31,10 @@ PART_RE = re.compile(rf"^{_G}(?:/{_G})*/?$")      # "IC808/", "908", "IC808/1008
 VC_RANGE_RE = re.compile(r"^(\d{2,4})-(\d{2,4})$")
 FZ_RANGE_RE = re.compile(r"^(\d?\.\d+)-(\d?\.\d+)$")
 GROUP_RE = re.compile(r"^(\d{1,2})(?:-(\d{1,2}))?$")
+# Misprints read against the catalog page by hand: (file, page, group, printed) -> what the table means
+SPEED_FIXES = {
+    ("TURNING_CATALOG_part_1.pdf", 299, "11", "70-30"): "70-130",     # IC807 / IC907, group 11
+}
 DASHES = ("-", "–", "—")
 SECTION_APPLICATION = [("THREAD", "THREAD TURNING"), ("GROOV", "PARTING AND GROOVING"), ("PARTING", "PARTING AND GROOVING"),
                        ("TURNING", "GENERAL TURNING"), ("DRILL", "DRILLING"), ("HOLE", "DRILLING"),
@@ -243,6 +247,7 @@ def _speed_table(rows, head, where, title, app_op, source, page_no) -> Tuple[Lis
         for k, text in cells.items():
             if not grades[k] or text in DASHES:
                 continue
+            text = SPEED_FIXES.get((source.rsplit("/", 1)[-1], page_no, group, text), text)
             a, b = (float(v) for v in VC_RANGE_RE.match(text).groups())
             if b < a:
                 warnings.append(f"{where} ({title[:40]}): group {group} {'/'.join(grades[k])}: speed {text} "
