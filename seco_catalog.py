@@ -289,9 +289,12 @@ def parse_milling_speeds(page: pymupdf.Page) -> Tuple[str, List[Tuple[str, str, 
         if any(abs(_cx(m) - c[0]) > 14 for c, m in zip(cols, metric)):
             warnings.append(f"{where} ({fam}): {smg}: speed outside its column; row skipped")
             continue
-        if not no_sfm_check and (any((m[4] in DASHES) != (s[4] in DASHES) for m, s in zip(metric, sfm)) or any(
-                m[4] not in DASHES and abs(num(m[4]) * 3.28084 - num(s[4])) > max(SFM_TOL * num(s[4]), 20)
-                for m, s in zip(metric, sfm))):
+        off = [i for i, (m, s) in enumerate(zip(metric, sfm)) if m[4] not in DASHES and s[4] not in DASHES
+               and abs(num(m[4]) * 3.28084 - num(s[4])) > max(SFM_TOL * num(s[4]), 20)]
+        # Minimaster copy milling (checked by hand, p761-833): the 10 % column's SFM is misprinted, mostly copied
+        # from the 5 % column beside it, while the m/min line steps smoothly, so the metric value is kept
+        copied = off and "Minimaster" in fam and all(cols[i][2] == 10 for i in off)
+        if not no_sfm_check and (any((m[4] in DASHES) != (s[4] in DASHES) for m, s in zip(metric, sfm)) or (off and not copied)):
             warnings.append(f"{where} ({fam}): {smg}: m/min and SFM disagree; row skipped")
             continue
         for c, m in zip(cols, metric):

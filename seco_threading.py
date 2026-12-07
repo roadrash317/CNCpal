@@ -32,6 +32,9 @@ SECTIONS = [("Thread tapping", "TAPPING"), ("Thread milling", "MILLING"), ("MDT"
 VC_TOL, FZ_TOL = 0.08, 0.15
 # hand-checked: pages where a row prints its m/min and sf/min the wrong way round (T35 p261 K4: 49 | 15)
 SWAPPED = {(261, "vc")}
+# hand-checked: rows printing the metric value in the inch column too (p209 H21 TM-H / TM-MINI: 0,0019 | 0,0019,
+# 36 | 36); the metric reading is used
+SAME_IN_BOTH = {(209, "H21")}
 
 
 def num(t: str) -> float:
@@ -129,6 +132,9 @@ def parse_threading_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], L
             mv, iv = num(m), num(i)
             if (page.number + 1, kind) in SWAPPED and abs(iv * 3.28084 - mv) <= VC_TOL * max(iv * 3.28084, mv):
                 mv, iv = iv, mv      # printed sf/min first, m/min second
+            if (page.number + 1, smg) in SAME_IN_BOTH and m == i:
+                per_tool.setdefault(tool, {})[kind] = mv
+                continue
             ok = (abs(mv * 3.28084 - iv) <= VC_TOL * max(mv * 3.28084, iv)) if kind == "vc" else \
                  (abs(mv / 25.4 - iv) <= FZ_TOL * max(mv / 25.4, iv) + 1e-6)
             if not ok:
