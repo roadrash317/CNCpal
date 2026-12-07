@@ -1,6 +1,6 @@
 """Shared config, data models and Supabase writes for CNCpal importers."""
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
@@ -76,13 +76,34 @@ VC_COLS = ["vc_at_fn_min_m_min", "vc_at_fn_mid_m_min", "vc_at_fn_max_m_min"]
 FN_COLS = ["fn_min_mm_rev", "fn_mid_mm_rev", "fn_max_mm_rev"]
 
 
+# Misprints corrected by hand against the catalog page (the misprint review list): a row matching every
+# field of `match` gets the values of `set`; the printed values are kept in modifiers.misprint.
+HAND_FIXES: List[Tuple[Dict[str, Any], Dict[str, Any], str]] = [
+    ({"brand": "Kennametal", "page": 568, "vc_at_fn_mid_m_min": 395, "vc_at_fn_max_m_min": 360},
+     {"vc_at_fn_max_m_min": 460}, "ModBORE roughing P1: max printed 360, reads 460"),
+    ({"brand": "Kennametal", "page": 406, "vc_at_fn_max_m_min": 1714},
+     {"vc_at_fn_max_m_min": 171.4}, "HTS drill P2: max printed 1714, reads 171.4"),
+]
+
+
+def apply_hand_fixes(row: Dict[str, Any]) -> Dict[str, Any]:
+    for match, new, note in HAND_FIXES:
+        if all(row.get(k) == v for k, v in match.items()):
+            printed = {k: row.get(k) for k in new}
+            row = row | new
+            row["modifiers"] = (row.get("modifiers") or {}) | {"misprint": {"printed": printed, "note": note}}
+    return row
+
+
 def fix_misprinted_order(row: Dict[str, Any]) -> Dict[str, Any]:
     """Repair an independent min / start / max range the catalog printed out of order.
 
-    The printed maximum is trusted: a start or minimum above it is lowered to the maximum, and a
-    minimum above the (corrected) start is lowered to the start. Feeds get the same treatment. The
-    printed values are kept in modifiers.misprint so the change is visible.
+    Hand-checked corrections (HAND_FIXES) are applied first. Otherwise the printed maximum is trusted:
+    a start or minimum above it is lowered to the maximum, and a minimum above the (corrected) start is
+    lowered to the start. Feeds get the same treatment. The printed values are kept in modifiers.misprint
+    so the change is visible.
     """
+    row = apply_hand_fixes(row)
     if row.get("values_paired", True):
         return row
     notes = {}

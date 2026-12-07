@@ -111,6 +111,13 @@ def _rng(t: Optional[str], scale: float) -> Optional[Tuple[float, float]]:
     return (round(float(m[1]) * scale, 3), round(float(m[2]) * scale, 3)) if m else None
 
 
+# Misprints read against the page by hand: (pdf page, material, grade, printed cell) -> what the table means
+RANGE_FIXES = {
+    (1161, "Gray cast iron", "AB30", ".004-.002"): ".004-.012",       # feed (IPR)
+    (1161, "Ductile cast iron", "AW20", "9800-1970"): "980-1970",      # speed (SFM)
+}
+
+
 def parse_superhard(page: pymupdf.Page, source: str, kind: str) -> Tuple[List[Dict], List[str]]:
     lines = _lines(page)
     where = f"page {page.number + 1}"
@@ -136,8 +143,12 @@ def parse_superhard(page: pymupdf.Page, source: str, kind: str) -> Tuple[List[Di
             near = [(abs(x - gx), t) for x, yy, x0, t in lines if abs(yy - y) < 2 and abs(x - gx) < 25]
             return min(near)[1] if near else None
 
+        def fixed(t, grade):
+            t2 = (t or "").replace(" ", "")
+            return RANGE_FIXES.get((page.number + 1, desc, grade, t2), t)
+
         for gx, grade in grades:
-            vc, fn = _rng(cell(vy, gx), SFM), _rng(cell(fy, gx), 25.4)
+            vc, fn = _rng(fixed(cell(vy, gx), grade), SFM), _rng(fixed(cell(fy, gx), grade), 25.4)
             ap = _rng(cell(apy, gx), 25.4)
             if not vc:
                 continue

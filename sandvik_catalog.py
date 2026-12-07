@@ -653,7 +653,7 @@ def _emit(sections: List[Dict], meta: Dict) -> List[Dict]:
                                   {"feed_note": HEX_MILLING_NOTE} if meta.get("feed_type") == "hex" else
                                   {"feed_note": "hex (max chip thickness) ≈ fn"}) | {"coolant": "with cutting fluid"}
                                  | ({"hardness": r["hardness_note"]} if r.get("hardness_note") else {}),
-                    "source": meta["source"], "page": meta["page"],
+                    "source": meta["source"], "page": sec.get("grade_page", {}).get(grade, meta["page"]),
                 })
     return out
 
@@ -673,7 +673,7 @@ def _base_row(sec: Dict, r: Dict, meta: Dict, grade: str) -> Dict:
         "material_code": r["mc"], "cmc_no": r["cmc"], "material": r["material"],
         "hardness_hb": r["hb"], "kc1_n_mm2": r["kc1"], "application": meta["application"],
         "operation": meta.get("operation", ""), "feed_type": meta.get("feed_type", "fn"),
-        "source": meta["source"], "page": meta["page"],
+        "source": meta["source"], "page": sec.get("grade_page", {}).get(grade, meta["page"]),
     }
 
 
@@ -783,6 +783,8 @@ def parse_catalog(path: str, source: str) -> Tuple[List[Dict], List[Dict], List[
                 continue
             for a, b in zip(sections, psecs):
                 b["feeds"].update(a["feeds"])
+                # these grades are printed on the facing page: their rows cite it, not the material page
+                b.setdefault("grade_page", {}).update({g: page.number + 1 for g in a["feeds"]})
                 for ra, rb in zip(a["rows"], b["rows"]):
                     rb["values"].update(ra["values"])
         if prev:

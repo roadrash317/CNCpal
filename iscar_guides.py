@@ -132,6 +132,13 @@ def parse_boring_guide_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict]
                 v, f = _rng(vals.get(i, "")), _rng(feeds.get(i, ""))
                 if not v or not f:
                     continue
+                fix = {}
+                if f[0] > f[1] and f[0] / 10 < f[1]:     # dropped zero: '0.8-0.18' (BHR p531) -> 0.08-0.18
+                    fix = {"misprint": f"feed printed {feeds[i]}; min read as {round(f[0] / 10, 3)}"}
+                    f = (round(f[0] / 10, 3), f[1])
+                elif f[0] == 0.01 and f[1] >= 0.25:     # extra zero: '0.01-0.25' (BHR p531, HB>200) -> 0.1-0.25
+                    fix = {"misprint": f"feed printed {feeds[i]}; min read as 0.1 (checked against the page)"}
+                    f = (0.1, f[1])
                 d0, d1 = min(ranges, key=lambda r: abs(r[0] - sx))[1]
                 op = f"{mat}, overhang {oh} x D, ap {ap} mm" + (f", RE {re_vals[i]}" if i in re_vals else "")
                 for g in groups:
@@ -139,7 +146,7 @@ def parse_boring_guide_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict]
                                     (d0, d1), {"material_category": mat, "overhang_xD": oh, "ap_mm": ap,
                                                "corner_radius": re_vals.get(i), "speed_note": "min-max",
                                                "grade_note": "the table prints no grade; the tool family is used as the grade",
-                                               "group_note": "ISCAR prints a material description, mapped to ISCAR groups (project mapping)"},
+                                               "group_note": "ISCAR prints a material description, mapped to ISCAR groups (project mapping)"} | fix,
                                     source, page.number + 1))
     return out, warnings
 

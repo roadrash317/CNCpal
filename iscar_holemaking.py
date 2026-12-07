@@ -54,6 +54,7 @@ def _feeds(text: str) -> Optional[Tuple[Optional[float], Optional[float], Option
     t = text.split()
     if len(t) == 1:     # misprint '0.10-.0.16' (stray dot after the dash) -> '0.10-0.16'
         t[0] = re.sub(r"(?<=-)\.(?=\d\.)", "", t[0])
+        t[0] = re.sub(r"(?<=-)0\.0\.(?=\d)", "0.", t[0])     # '0.18-0.0.3' (Deep Drilling p144) -> '0.18-0.3
     if len(t) == 1 and FEED_RE.match(t[0]):
         a, b = FEED_RE.match(t[0]).groups()
         return (float(a), None, float(b)) if b else (None, float(a), None)
@@ -182,7 +183,9 @@ def parse_tri_deep_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Li
     vh = next((w for w in words if w[4] == "m/min"), None)
     if no is None or vh is None:
         return [], []
-    sizes = [(_cx(w), w[4]) for w in words if abs(w[1] - no[1]) < 4 and re.fullmatch(r"\d{2}", w[4]) and w[0] > vh[2]]
+    # insert sizes 06 ... 13 sit on the "m/min" line (Deep Drilling catalog) or the "No." line (Hole Making)
+    sizes = [(_cx(w), w[4]) for w in words if (abs(w[1] - vh[1]) < 4 or abs(w[1] - no[1]) < 4)
+             and re.fullmatch(r"\d{2}", w[4]) and w[0] > vh[2]]
     if not sizes:
         return [], [f"{where}: insert sizes not found; skipped"]
     groups = [((w[1] + w[3]) / 2, w[4]) for w in words if w[1] > no[3] + 4 and abs(_cx(w) - _cx(no)) < 14
@@ -212,7 +215,7 @@ def parse_tri_deep_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Li
             c = cell_of(cx, cy)
             if c:
                 feeds.append((c, "GF" if s[5] == RED else "DT", s[4]))
-    title = next((" ".join(w[4] for w in ws) for y, ws in lines if "TRI-DEEP" in " ".join(w[4] for w in ws)), "TRI-DEEP")
+    title = next((" ".join(w[4] for w in ws) for y, ws in lines if re.search(r"TRI-?DEEP", " ".join(w[4] for w in ws))), "TRI-DEEP")
     m = re.search(r"\((\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\s*mm\)", title)
     dc = (float(m.group(1)), float(m.group(2))) if m else (None, None)
     out, warnings = [], []
@@ -254,7 +257,7 @@ def parse_iscar_holemaking(path: str, source: str) -> Tuple[List[Dict], List[str
             t = page.get_text()
             if re.search(r"\bSFM\b|\(Imperial\)|\[ksi\]", t) and "m/min" not in t:
                 continue
-            if "Feed Per Insert Size" in t and '"GF"' in t:
+            if re.search(r"Feed Per Insert Size", t, re.I) and '"GF"' in t:
                 r, w = parse_tri_deep_page(page, source)
                 rows += r
                 warnings += w

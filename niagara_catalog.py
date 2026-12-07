@@ -51,6 +51,9 @@ NUM_RE = re.compile(r"^\d*\.?\d+$")
 RPM_TOL = 0.06
 
 
+# Tables whose printed rpm is right and whose printed sf/min is not (checked by hand): (pdf page, tool prefix)
+TRUST_RPM = {(133, "S545")}
+
 def _diameter(t: str, unit: str) -> Optional[float]:
     """Header cell -> mm: '3', '12.5' (metric) or '1/8', '1-1/4', '1' (inch)."""
     try:
@@ -256,7 +259,14 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                 if fz[k] is None:
                     continue
                 expect = nominal * 12 / (math.pi * dc / 25.4)
-                if rpm[k] is None or abs(rpm[k] - expect) > RPM_TOL * expect:
+                cell_sfm, rpm_note = nominal, {}
+                if rpm[k] and abs(rpm[k] - expect) > RPM_TOL * expect and \
+                        any(page.number + 1 == p and tools.startswith(t) for p, t in TRUST_RPM):
+                    # the printed rpm is the one to run (checked by hand): the speed is worked back from it
+                    cell_sfm = round(rpm[k] * math.pi * dc / 25.4 / 12)
+                    rpm_note = {"speed_note": f"printed {nominal:g} sf/min doesn't match the printed rpm {rpm[k]:g}; "
+                                              f"the rpm is trusted (checked by hand), so vc = {cell_sfm} sf/min"}
+                elif rpm[k] is None or abs(rpm[k] - expect) > RPM_TOL * expect:
                     warnings.append(f"{where}: {tools} {operation} SMG {smgs} D {printed}: rpm {rpm[k]} doesn't "
                                     f"match {nominal:g} sf/min (expected {expect:.0f}); cell skipped")
                     continue
@@ -273,14 +283,15 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                         "application": "MILLING", "feed_type": "fz", "values_paired": False,
                         "dc_min_mm": dc, "dc_max_mm": dc,
                         "fn_min_mm_rev": None, "fn_mid_mm_rev": round(fz[k] * 25.4, 4), "fn_max_mm_rev": None,
-                        "vc_at_fn_min_m_min": round(lo / 3.28084, 1) if lo else None,
-                        "vc_at_fn_mid_m_min": round(nominal / 3.28084, 1),
-                        "vc_at_fn_max_m_min": round(hi / 3.28084, 1) if hi else None,
+                        "vc_at_fn_min_m_min": round(lo / 3.28084, 1) if lo and not rpm_note else None,
+                        "vc_at_fn_mid_m_min": round(cell_sfm / 3.28084, 1),
+                        "vc_at_fn_max_m_min": round(hi / 3.28084, 1) if hi and not rpm_note else None,
                         "modifiers": {"grade_note": "the table prints no grade; the tool names are used as the grade",
                                       "series": series, "start_values": True,
                                       "printed_inch": {"vc_sfm": [lo, nominal, hi], "fz_in": fz[k], "diameter": printed},
                                       "material_group_note": "Niagara uses Seco's older numeric material groups "
                                                              "(SMG 1-22), not today's P1, M1 ... codes"}
+                                     | rpm_note
                                      | ({"coolant": ", ".join(COOLANT[c] for c in coolant.split("/"))} if coolant else {})
                                      | ({"smg_printed": sub.group(1)} if sub else {})
                                      | ({"ap_x_dc": float(ap)} if ap else {}) | ({"ae_x_dc": float(ae)} if ae else {}),
