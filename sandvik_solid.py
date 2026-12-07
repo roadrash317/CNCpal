@@ -30,6 +30,9 @@ from sandvik_drilling import is_drilling_block_page, is_drilling_speed_page
 # MC codes, e.g. P1.2.Z.AN, P2.5.Z.HT.1, K5.1.C.NS. Misprinted codes ("P1..Z.AN", "P.1..Z.AN")
 # don't match and their rows are left out rather than guessed.
 MC_RE = re.compile(r"^[PMKNSHO]\d+\.\d+\.[A-Z]\.[A-Z]{2}(?:\.\d)?$")
+# Material codes misprinted in a reamer table (C-2900-25 p490 / p495, CoroReamer 435 / 835): 'P.1..Z.AN' on the
+# "Hardened and tempered" line with kc1 639 is P1.1.Z.HT, the code the catalog gives that material elsewhere
+MC_FIXES = {"P.1..Z.AN": "P1.1.Z.HT"}
 CMC_RE = re.compile(r"^\d{2}\.\d{1,3}(?:/\d{2}\.\d{1,3})?$")
 FEED_CODE_RE = re.compile(r"^[A-Z]\d{2}$")
 NUM_RE = re.compile(r"^\d*\.?\d+$")
@@ -669,6 +672,8 @@ def parse_reaming_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                     if t:
                         category = t
                 continue
+            if mc_w[4] in MC_FIXES:
+                mc_w = (*mc_w[:4], MC_FIXES[mc_w[4]], *mc_w[5:])
             if not MC_RE.match(mc_w[4]):
                 warnings.append(f"{where}: {family}: material code {mc_w[4]!r} misprinted; row skipped")
                 continue
@@ -1038,6 +1043,10 @@ VALUE_COLS = ("fn_min_mm_rev", "fn_mid_mm_rev", "fn_max_mm_rev",
               "vc_at_fn_min_m_min", "vc_at_fn_mid_m_min", "vc_at_fn_max_m_min")
 
 
+# Materials printed twice with different values where the upper line is the one to use (checked by hand)
+KEEP_FIRST_PRINTED = {(274, "H1.3.Z.HA")}
+
+
 def _dedupe(rows: List[Dict], warnings: List[str]) -> Tuple[List[Dict], List[str]]:
     """A material printed twice under one code and hardness (e.g. two 'H1.3.Z.HA 47-60 HRC' lines)
     gives two rows with the same key. Identical values collapse to one row; different values
@@ -1051,6 +1060,9 @@ def _dedupe(rows: List[Dict], warnings: List[str]) -> Tuple[List[Dict], List[str
     for k, rs in groups.items():
         if len({tuple(r[c] for c in VALUE_COLS) for r in rs}) == 1:
             out.append(rs[0])
+        elif (rs[0]["page"], rs[0]["material_code"]) in KEEP_FIRST_PRINTED:
+            out.append(rs[0] | {"modifiers": (rs[0].get("modifiers") or {}) |
+                                {"duplicate_note": "printed twice; the first (upper) line is used (checked by hand)"}})
         else:
             r = rs[0]
             warnings.append(f"page {r['page']}: {r['tool_family']} {r['material_code']} {r['hardness']} "

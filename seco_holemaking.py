@@ -458,6 +458,12 @@ def _sream_table(page: pymupdf.Page, unit: str):
     return sub, out
 
 
+# S-Ream Core speeds misprinted in the metric table, read by hand: (pdf page, SMG, 0 = Ø < 3 mm / 1 = Ø > 3 mm)
+# -> the cell's value. EB30 K1 Ø < 3 mm prints 25 (15-30); the other K rows and the inch twin (30 (15-65) sfm)
+# give 10 (5-20).
+SREAM_FIXES = {(408, "K1", 0): "10(5-20)"}
+
+
 def parse_sream_page(page: pymupdf.Page, source: str, twin: Optional[pymupdf.Page]) -> Tuple[List[Dict], List[str]]:
     where = f"page {page.number + 1}"
     m, i = _sream_table(page, "metric"), (_sream_table(twin, "inch") if twin is not None else None)
@@ -475,8 +481,9 @@ def parse_sream_page(page: pymupdf.Page, source: str, twin: Optional[pymupdf.Pag
         zl = [re.sub(r"\s", "", c[2]) for c in sub if c[2].startswith("z=")]
         sides = [((None, 3.0), [("", fc[1])], vc[0], iv[0]),
                  ((3.0, None), list(zip(zl if len(zl) == 2 else ["", ""], fc[2:])), vc[1], iv[1])]
-        for dc, feeds, v, s in sides:
-            mm = VC_RE.match(v[2])
+        for side_no, (dc, feeds, v, s) in enumerate(sides):
+            fixed = SREAM_FIXES.get((page.number + 1, smg, side_no))
+            mm = VC_RE.match(fixed or v[2])
             ss = VC_RE.match(s[2])
             if not mm or not ss or not _sfm_ok(float(mm.group(1)), float(ss.group(1))):
                 warnings.append(f"{where}: {reamer} {smg}: {v[2]} m/min vs {s[2]} sfm disagree; skipped")

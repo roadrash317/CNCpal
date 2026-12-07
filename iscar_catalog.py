@@ -31,6 +31,16 @@ PART_RE = re.compile(rf"^{_G}(?:/{_G})*/?$")      # "IC808/", "908", "IC808/1008
 VC_RANGE_RE = re.compile(r"^(\d{2,4})-(\d{2,4})$")
 FZ_RANGE_RE = re.compile(r"^(\d?\.\d+)-(\d?\.\d+)$")
 GROUP_RE = re.compile(r"^(\d{1,2})(?:-(\d{1,2}))?$")
+def _feed_text(t: str) -> str:
+    """Feed cells with a misprint read by hand: '0.015-005' (decimal point dropped) -> '0.015-0.05';
+    '0.015-0.7' (IC908 face machining, Turning part 1 p712: a zero dropped) -> '0.015-0.07'."""
+    t = re.sub(r"^(\d?\.\d+)-0(\d+)$", r"\1-0.\2", t)
+    return FEED_FIXES.get(t, t)
+
+
+FEED_FIXES = {"0.015-0.7": "0.015-0.07"}
+
+
 # Misprints read against the catalog page by hand: (file, page, group, printed) -> what the table means
 SPEED_FIXES = {
     ("TURNING_CATALOG_part_1.pdf", 299, "11", "70-30"): "70-130",     # IC807 / IC907, group 11
@@ -96,7 +106,7 @@ def _title(lines) -> str:
 def _value_columns(rows, kind: str) -> List[float]:
     """Left x of the value columns (vc ranges, fz ranges or dashes), clustered over all rows."""
     xs = sorted(_cx(w) for _, _, vals in rows for w in vals if (kind == "vc" and (VC_RANGE_RE.match(w[4]) or w[4] in DASHES))
-                or (kind == "fz" and FZ_RANGE_RE.match(w[4])))
+                or (kind == "fz" and FZ_RANGE_RE.match(_feed_text(w[4]))))
     cols: List[List[float]] = []
     for x in xs:
         if cols and x - cols[-1][-1] < 14:
@@ -242,7 +252,7 @@ def _speed_table(rows, head, where, title, app_op, source, page_no) -> Tuple[Lis
                 k = min(range(len(vc_cols)), key=lambda c: abs(vc_cols[c] - _cx(w)))
                 if abs(vc_cols[k] - _cx(w)) < 14:
                     cells[k] = w[4]
-        fz = next((FZ_RANGE_RE.match(w[4]).groups() for w in vals if FZ_RANGE_RE.match(w[4])
+        fz = next((FZ_RANGE_RE.match(_feed_text(w[4])).groups() for w in vals if FZ_RANGE_RE.match(_feed_text(w[4]))
                    and fz_cols and min(abs(c - _cx(w)) for c in fz_cols) < 14), None)
         for k, text in cells.items():
             if not grades[k] or text in DASHES:

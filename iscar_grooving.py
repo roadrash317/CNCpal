@@ -13,6 +13,7 @@ from typing import Dict, List, Tuple
 
 import pymupdf
 
+from iscar_catalog import _feed_text      # hand-checked feed misprints ('0.015-005', '0.015-0.7')
 from iscar_holemaking import _cell, _columns, _feeds
 from iscar_reaming import _row, _rng
 from sandvik_catalog import _cx, _lines
@@ -50,7 +51,7 @@ def parse_face_machining_page(page: pymupdf.Page, source: str) -> Tuple[List[Dic
         if not v:
             continue
         for c, grade, name in tools:
-            f = _feeds(_cell(words, c, y))
+            f = _feeds(" ".join(_feed_text(t) for t in _cell(words, c, y).split()))
             if not f:
                 continue
             out.append(_row(grade, name, "face grooving", g[4], "PARTING AND GROOVING", "fn", f, (v[0], None, v[1]),

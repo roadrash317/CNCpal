@@ -19,7 +19,7 @@ SMG_RE = re.compile(r"^[PMKNSHO]\d{1,2}$")
 GRADE_RE = re.compile(r"^(?:[A-Z]{1,4}\d{2,4}[A-Z]?|\d{3,4})$")
 FEED_RE = re.compile(r"^\d,\d+$")
 AP_RE = re.compile(r"^\d{1,2},\d+$")
-INT_RE = re.compile(r"^\d{2,4}$")
+INT_RE = re.compile(r"^\d{2,5}$")      # SFM reaches 5 digits (aluminium: 10825)
 SFM_TOL = 0.07          # Seco rounds SFM (e.g. 820 m/min printed as 2650 sfm); allow 7 %
 
 
@@ -224,6 +224,11 @@ def _chapter(lines) -> str:
     return next((" ".join(w[4] for w in ws) for y, ws in lines[:3] if y < 45), "")
 
 
+# Tables whose second (italic) line is not the SFM conversion of the first, although the heading says
+# vc = (m/min)/(sf/min): checked by hand against the page, the first line (m/min) is used as printed.
+SECOND_LINE_NOT_SFM = ("R217/220.69-16",)
+
+
 def parse_milling_speeds(page: pymupdf.Page) -> Tuple[str, List[Tuple[str, str, int, float]], List[str]]:
     """Returns (family, [(smg, grade, ae%, vc m/min)], warnings)."""
     lines = [(y, [w for w in ws if 25 < w[0] < 565]) for y, ws in _lines(page)]
@@ -252,8 +257,11 @@ def parse_milling_speeds(page: pymupdf.Page) -> Tuple[str, List[Tuple[str, str, 
         if not lab:
             continue
         smg = lab[0][4]
-        above = [ww for yy, ww in body[:k] if len(_numbers(ww)) == len(cols)]
-        below = [ww for yy, ww in body[k + 1:] if len(_numbers(ww)) == len(cols)]
+        no_sfm_check = any(fam.startswith(f) for f in SECOND_LINE_NOT_SFM)
+        # the speed lines are the ones directly above (m/min) and below (SFM) the label; a full line further
+        # away belongs to another SMG row
+        above = [ww for yy, ww in body[max(k - 1, 0):k] if len(_numbers(ww)) == len(cols)]
+        below = [ww for yy, ww in body[k + 1:k + 2] if len(_numbers(ww)) == len(cols)]
         if not above or not below:
             # a dash spanning several empty cells is one word, so the row has fewer cells than columns:
             # the lines right above and below the SMG label, each number placed in its column by x
@@ -264,7 +272,7 @@ def parse_milling_speeds(page: pymupdf.Page) -> Tuple[str, List[Tuple[str, str, 
             metric_c, sfm_c = got
             bad = [i for i in metric_c if i not in sfm_c or
                    abs(num(metric_c[i][4]) * 3.28084 - num(sfm_c[i][4])) > max(SFM_TOL * num(sfm_c[i][4]), 20)]
-            if bad or set(sfm_c) - set(metric_c):
+            if (bad or set(sfm_c) - set(metric_c)) and not no_sfm_check:
                 warnings.append(f"{where} ({fam}): {smg}: m/min and SFM disagree; row skipped")
                 continue
             for i, m in sorted(metric_c.items()):
@@ -274,9 +282,9 @@ def parse_milling_speeds(page: pymupdf.Page) -> Tuple[str, List[Tuple[str, str, 
         if any(abs(_cx(m) - c[0]) > 14 for c, m in zip(cols, metric)):
             warnings.append(f"{where} ({fam}): {smg}: speed outside its column; row skipped")
             continue
-        if any((m[4] in DASHES) != (s[4] in DASHES) for m, s in zip(metric, sfm)) or any(
+        if not no_sfm_check and (any((m[4] in DASHES) != (s[4] in DASHES) for m, s in zip(metric, sfm)) or any(
                 m[4] not in DASHES and abs(num(m[4]) * 3.28084 - num(s[4])) > max(SFM_TOL * num(s[4]), 20)
-                for m, s in zip(metric, sfm)):
+                for m, s in zip(metric, sfm))):
             warnings.append(f"{where} ({fam}): {smg}: m/min and SFM disagree; row skipped")
             continue
         for c, m in zip(cols, metric):

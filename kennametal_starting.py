@@ -28,6 +28,30 @@ DASHES = ("-", "–", "—")
 CHAPTER_APPLICATION = {"Grooving and Cut-Off": "PARTING AND GROOVING", "Threading": "THREAD TURNING"}
 
 
+
+def _graph_scale(block, sx: float):
+    """(x, m/min) points of the speed chart's header ('135 180 225 ...' above '(450) (600) ...'), or []."""
+    for y, ws in block:
+        nums = [w for w in ws if re.fullmatch(r"\d{2,3}", w[4]) and 300 < _cx(w) < sx - 20]
+        if len(nums) >= 4:
+            return sorted((_cx(w), float(w[4])) for w in nums)
+    return []
+
+
+def _marker_speed(page, scale, y: float):
+    """m/min where the chart's diamond marker sits on the row at height y (linear between header ticks)."""
+    if len(scale) < 2:
+        return None
+    marks = [d["rect"] for d in page.get_drawings() if 10 < d["rect"].width < 18 and 5 < d["rect"].height < 11
+             and abs((d["rect"].y0 + d["rect"].y1) / 2 - y) < 5]
+    if not marks:
+        return None
+    x = (marks[0].x0 + marks[0].x1) / 2
+    for (x0, v0), (x1, v1) in zip(scale, scale[1:]):
+        if x0 <= x <= x1 or (x < x0 and (x0, v0) == scale[0]) or (x > x1 and (x1, v1) == scale[-1]):
+            return v0 + (v1 - v0) * (x - x0) / (x1 - x0)
+    return None
+
 def _clean(t: str) -> str:
     return " ".join(t.replace("™", "").replace("®", "").split())
 
@@ -71,6 +95,7 @@ def parse_starting_conditions_page(page: pymupdf.Page, source: str) -> Tuple[Lis
             warnings.append(f"{where} ({desc[:40]}): no starting speed column; block skipped")
             continue
         sx = _cx(mx[0])
+        graph = _graph_scale(block, sx)
         body = []
         for y, ws in block:
             g = next((w for w in ws if w[0] < 300 and _grades(w[4]) and not KMT_GROUP_LABEL_RE.match(w[4])), None)
@@ -79,7 +104,18 @@ def parse_starting_conditions_page(page: pymupdf.Page, source: str) -> Tuple[Lis
                 continue
             s = next((w for w in ws if w[0] > v[0][2] and re.fullmatch(r"\d{2,5}", w[4])), None)
             if s is None or not _sfm_ok(float(v[0][4]), float(s[4])):
-                warnings.append(f"{where} ({desc[:40]}) {g[4]}: m/min {v[0][4]} vs SFM {s and s[4]} disagree; skipped")
+                # the bar chart's marker decides which of the two printed numbers is right (checked by hand:
+                # B11 P4 KT315 prints 210 m/min / 530 SFM with the marker at ~160 m/min)
+                gv = _marker_speed(page, graph, (g[1] + g[3]) / 2)
+                m_vc, s_vc = float(v[0][4]), float(s[4]) / 3.28084 if s else None
+                near = sorted((abs(c - gv), c) for c in (m_vc, s_vc) if c and gv and abs(c - gv) <= 0.12 * gv)
+                pick = near[0][1] if near else None      # the one closer to the marker
+                if pick is None:
+                    warnings.append(f"{where} ({desc[:40]}) {g[4]}: m/min {v[0][4]} vs SFM {s and s[4]} disagree; skipped")
+                    continue
+                warnings.append(f"{where} ({desc[:40]}) {g[4]}: m/min {v[0][4]} vs SFM {s[4]} disagree; the chart "
+                                f"marker (~{gv:.0f} m/min) agrees with {'m/min' if pick == m_vc else 'SFM'}, used")
+                body.append((g[4], round(pick)))
                 continue
             body.append((g[4], float(v[0][4])))
         labels = [w[4] for y, ws in block for w in ws if KMT_GROUP_LABEL_RE.match(w[4]) and w[0] < 110]

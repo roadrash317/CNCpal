@@ -122,9 +122,17 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             if not vc[0] <= vc[1] <= vc[2]:      # misprint: kept; the loader trusts the printed max
                 warnings.append(f"{where}: {tool} {operation} {smg}: target speed {vc[1]:g} outside its range "
                                 f"{vc[0]:g}-{vc[2]:g} (misprint); max used")
+            speed_note = {}
             if vc_in is None or not all(_close(a, b, 3.28084, VC_SFM_TOL) for a, b in zip(vc, vc_in)):
-                warnings.append(f"{where}: {tool} {operation} {smg}: speed {vc} doesn't match sf/min {vc_in}; skipped")
-                continue
+                if vc_in is not None and all(a * 3.28084 <= b * 1.1 for a, b in zip(vc, vc_in)):   # 10 %: values are rounded
+                    # every m/min value is at or below its sf/min twin: run the lower, metric speeds. A faster
+                    # side or slot milling speed than the catalog's lower figure risks breaking the end mill
+                    # (checked by hand: C5121 / C5131 pages 48-56)
+                    speed_note = {"speed_note": f"m/min {list(vc)} and sf/min {list(vc_in)} disagree; "
+                                                f"the lower, metric speeds are used"}
+                else:
+                    warnings.append(f"{where}: {tool} {operation} {smg}: speed {vc} doesn't match sf/min {vc_in}; skipped")
+                    continue
             op = "; ".join(x for x in (re.sub(r"^[-–]\s*", "", operation).lower(),
                                        ", ".join(x for x in (f"ae = {num(ae):g} x DC" if ae else "",
                                                              f"ap = {num(ap):g} x DC" if ap else "") if x)) if x)
@@ -151,7 +159,8 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                                   "speed_note": "target value with the catalog's range (min - max)",
                                   "feed_note": "fz = feed per tooth (mm) for this cutter diameter"}
                                  | ({"coolant": ", ".join(COOLANT[c] for c in coolant.split("/"))} if coolant else {})
-                                 | ({"ae_x_dc": num(ae)} if ae else {}) | ({"ap_x_dc": num(ap)} if ap else {}),
+                                 | ({"ae_x_dc": num(ae)} if ae else {}) | ({"ap_x_dc": num(ap)} if ap else {})
+                                 | speed_note,
                     "source": source, "page": page.number + 1,
                 })
     return rows, warnings
