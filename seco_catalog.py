@@ -24,8 +24,9 @@ SFM_TOL = 0.07          # Seco rounds SFM (e.g. 820 m/min printed as 2650 sfm); 
 
 
 # hand-checked: (page, representative insert) whose SFM columns don't belong to the metric feeds
-# (p110: inch feeds 0.004 / 0.008 / 0.012 under metric 0,1 / 0,15 / 0,2), so the metric speeds are used alone
-TRUST_METRIC = {(110, "CNMG120408-MF1")}
+# (p110: inch feeds 0.004 / 0.008 / 0.012 under metric 0,1 / 0,15 / 0,2; p111: 0.024 in under 0,5 mm, 0.020 in
+# under 0,6 mm), so the metric speeds are used alone
+TRUST_METRIC = {(110, "CNMG120408-MF1"), (111, "LNMX191940-MR"), (111, "SNMM250724-R7")}
 
 
 def num(t: str) -> float:
