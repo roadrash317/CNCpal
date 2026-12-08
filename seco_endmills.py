@@ -127,9 +127,17 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             if vc is None:
                 warnings.append(f"{where}: {tool} {operation} {smg}: speed not read; skipped")
                 continue
-            if not vc[0] <= vc[1] <= vc[2]:      # misprint: kept; the loader trusts the printed max
+            range_note = {}
+            if not vc[0] <= vc[1] <= vc[2]:
+                # the printed target is trusted and the range widened to include it (checked by hand: Seco prints
+                # a tool-specific target beside the family range, the same in m/min and sf/min; on copy milling the
+                # rounded edge sends the cutting force up the spindle, so a higher maximum holds). A range printed
+                # backwards (XSB720 150-140) is read low to high first
+                widened = (min(vc), vc[1], max(vc))
                 warnings.append(f"{where}: {tool} {operation} {smg}: target speed {vc[1]:g} outside its range "
-                                f"{vc[0]:g}-{vc[2]:g} (misprint); max used")
+                                f"{vc[0]:g}-{vc[2]:g}; range widened to {widened[0]:g}-{widened[2]:g}")
+                range_note = {"misprint": {"note": "target outside the printed range; range widened to include it",
+                                           "printed": {"vc_at_fn_min_m_min": vc[0], "vc_at_fn_max_m_min": vc[2]}}}
             speed_note = {}
             if (page.number + 1, tool, operation) in METRIC_ONLY or \
                     any(pg == page.number + 1 and t in f"{tool} {operation}" and sg == smg for pg, t, sg in INCH_VC_MISPRINT):
@@ -146,6 +154,8 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                 else:
                     warnings.append(f"{where}: {tool} {operation} {smg}: speed {vc} doesn't match sf/min {vc_in}; skipped")
                     continue
+            if range_note:
+                vc = (min(vc), vc[1], max(vc))
             op = "; ".join(x for x in (re.sub(r"^[-–]\s*", "", operation).lower(),
                                        ", ".join(x for x in (f"ae = {num(ae):g} x DC" if ae else "",
                                                              f"ap = {num(ap):g} x DC" if ap else "") if x)) if x)
@@ -175,7 +185,7 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                                   "feed_note": "fz = feed per tooth (mm) for this cutter diameter"}
                                  | ({"coolant": ", ".join(COOLANT[c] for c in coolant.split("/"))} if coolant else {})
                                  | ({"ae_x_dc": num(ae)} if ae else {}) | ({"ap_x_dc": num(ap)} if ap else {})
-                                 | speed_note,
+                                 | speed_note | range_note,
                     "source": source, "page": page.number + 1,
                 })
     return rows, warnings
