@@ -16,11 +16,17 @@ from sandvik_catalog import Word, _cx, _lines
 
 BRAND = "Seco Tools"
 SMG_RE = re.compile(r"^[PMKNSHO]\d{1,2}$")
-GRADE_RE = re.compile(r"^(?:[A-Z]{1,4}\d{2,4}[A-Z]?|\d{3,4})$")
-FEED_RE = re.compile(r"^\d,\d+$")
+GRADE_RE = re.compile(r"^(?:[A-Z]{1,4}\d{2,4}[A-Z]?|\d{3,4}|KX)$")     # KX: Seco's uncoated grade for aluminium
+FEED_RE = re.compile(r"^\d(?:,\d+)?$")       # a whole-number feed ("1") has no decimal comma
 AP_RE = re.compile(r"^\d{1,2},\d+$")
 INT_RE = re.compile(r"^\d{2,5}$")      # SFM reaches 5 digits (aluminium: 10825)
 SFM_TOL = 0.07          # Seco rounds SFM (e.g. 820 m/min printed as 2650 sfm); allow 7 %
+
+
+# hand-checked: (page, representative insert) whose SFM columns don't belong to the metric feeds
+# (p110: inch feeds 0.004 / 0.008 / 0.012 under metric 0,1 / 0,15 / 0,2; p111: 0.024 in under 0,5 mm, 0.020 in
+# under 0,6 mm), so the metric speeds are used alone
+TRUST_METRIC = {(110, "CNMG120408-MF1"), (111, "LNMX191940-MR"), (111, "SNMM250724-R7")}
 
 
 def num(t: str) -> float:
@@ -105,6 +111,8 @@ def parse_turning_tables(page: pymupdf.Page, source: str, application: str = "GE
                     continue
                 bad = [(m[4], s[4]) for _, m, s in pairs if m[4] not in DASHES
                        and abs(num(m[4]) * 3.28084 - num(s[4])) > max(SFM_TOL * num(s[4]), 20)]
+                if bad and (page.number + 1, rep) in TRUST_METRIC:
+                    bad = []     # the SFM columns sit under different feed headings than the metric ones
                 if bad:
                     warnings.append(f"{where}: {rep} {smg}: m/min and SFM disagree {bad[:2]}; row skipped")
                     continue
@@ -282,9 +290,12 @@ def parse_milling_speeds(page: pymupdf.Page) -> Tuple[str, List[Tuple[str, str, 
         if any(abs(_cx(m) - c[0]) > 14 for c, m in zip(cols, metric)):
             warnings.append(f"{where} ({fam}): {smg}: speed outside its column; row skipped")
             continue
-        if not no_sfm_check and (any((m[4] in DASHES) != (s[4] in DASHES) for m, s in zip(metric, sfm)) or any(
-                m[4] not in DASHES and abs(num(m[4]) * 3.28084 - num(s[4])) > max(SFM_TOL * num(s[4]), 20)
-                for m, s in zip(metric, sfm))):
+        off = [i for i, (m, s) in enumerate(zip(metric, sfm)) if m[4] not in DASHES and s[4] not in DASHES
+               and abs(num(m[4]) * 3.28084 - num(s[4])) > max(SFM_TOL * num(s[4]), 20)]
+        # Minimaster copy milling (checked by hand, p761-833): the 10 % column's SFM is misprinted, mostly copied
+        # from the 5 % column beside it, while the m/min line steps smoothly, so the metric value is kept
+        copied = off and "Minimaster" in fam and all(cols[i][2] == 10 for i in off)
+        if not no_sfm_check and (any((m[4] in DASHES) != (s[4] in DASHES) for m, s in zip(metric, sfm)) or (off and not copied)):
             warnings.append(f"{where} ({fam}): {smg}: m/min and SFM disagree; row skipped")
             continue
         for c, m in zip(cols, metric):

@@ -92,6 +92,9 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
     # vc column groups: each "min" ... "max" pair; diameters follow "mm"
     mins = [w for w in hws if w[4].lower() == "min"]
     maxs = [w for w in hws if w[4].lower() == "max"]
+    starts = [w for w in hws if w[4].lower() == "start"]     # some WIDIA tables print min / Start / max
+    if len(starts) != len(mins):
+        starts = []
     mm_x = next(w[2] for w in hws if w[4] == "mm")
     diams = [(_cx(w), num(w[4])) for w in hws if w[0] > mm_x and re.fullmatch(NUM, w[4])]
     if not mins or len(mins) != len(maxs) or not diams:
@@ -116,6 +119,9 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
         if not coat:
             return [], [f"{where} ({product}): a speed column has no grade above it; skipped"]
         grades = [g or coat for g in grades]
+    # "Finishing" / "Roughing" over side-by-side speed blocks
+    stage_ws = sorted((w for _, ws in above for w in ws if w[4] in ("Finishing", "Roughing")), key=lambda w: w[0])
+    stage = [w[4].lower() for w in stage_ws] if len(stage_ws) == len(vc_cols) else [""] * len(vc_cols)
     slot_note = "reduce fz by 20%" if re.search(r"slotting \(B\), reduce fz by 20%", " ".join(" ".join(w[4] for w in ws) for _, ws in lines)) else ""
 
     # rows: group number near the left, then engagement, vc min-max per column, "fz", fz per diameter
@@ -153,7 +159,7 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
         for y, n, ws in block:
             texts = ["fz" if w[4] == "Fz" else w[4] for w in ws]
             k = texts.index("fz")
-            ap_max = "ap max" in " ".join(texts[:k]).replace("Ap max", "ap max")     # "ap max, 0,4 x D": full flute length, only ae given
+            ap_max = bool(re.search(r"\bap1? max\b", " ".join(texts[:k]), re.I))     # "ap max, 0,4 x D": full flute length, only ae given
             fz_words = [w for w in ws[k + 1:] if re.fullmatch(NUM, w[4])]
             if len(fz_words) != len(diams):
                 return [], [f"{where} ({product}): row {letter}{n} has {len(fz_words)} fz values for {len(diams)} diameters; skipped"]
@@ -168,11 +174,13 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
             # speeds: one number under each "min" and "max" heading (sometimes joined by a dash);
             # a lone dash under a column means the tool isn't recommended for this material
             speeds: List[object] = [None] * len(vc_cols)
-            heads = [(_cx(mw), c, 0) for c, mw in enumerate(mins)] + [(_cx(xw), c, 1) for c, xw in enumerate(maxs)]
-            got = [[None, None] for _ in vc_cols]
+            heads = ([(_cx(mw), c, 0) for c, mw in enumerate(mins)] + [(_cx(xw), c, 1) for c, xw in enumerate(maxs)]
+                     + [(_cx(sw), c, 2) for c, sw in enumerate(starts)])
+            got = [[None, None, None] for _ in vc_cols]
             dash = [False] * len(vc_cols)
+            eng_nums = {id(ws[j]) for j in range(k - 1) if texts[j + 1] == "x"}     # "0,2 x D" between speed columns is engagement
             for w in ws[:k]:
-                if w[0] < vc_cols[0][1] - 10:
+                if w[0] < vc_cols[0][1] - 10 or id(w) in eng_nums:
                     continue
                 hx, c, side_ = min(heads, key=lambda h: abs(h[0] - _cx(w)))
                 if re.fullmatch(NUM, w[4]):
@@ -183,8 +191,8 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
                     dash[c] = True
             for c in range(len(vc_cols)):
                 if got[c][0] is not None and got[c][1] is not None:
-                    speeds[c] = (got[c][0], got[c][1])
-                elif got[c] == [None, None] and dash[c]:
+                    speeds[c] = (got[c][0], got[c][1], got[c][2])
+                elif got[c] == [None, None, None] and dash[c]:
                     speeds[c] = "n/a"
             if None in speeds:
                 return [], [f"{where} ({product}): row {letter}{n} is missing a speed; skipped"]
@@ -192,19 +200,23 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
                 eng = [None] + eng      # no ap value printed: the first "x D" is ae
             side = (f"side milling ap max ae {eng[1]:g}xD" if ap_max and len(eng) >= 2 else
                     f"side milling ap {eng[0]:g}xD ae {eng[1]:g}xD" if len(eng) >= 2 else "")
+            # finishing / roughing blocks side by side: each speed column has its own engagement to its left
+            col_side = [side] * len(vc_cols)
+            if ap_max and len(vc_cols) > 1 and len(eng) == len(vc_cols) + 1:
+                col_side = [f"side milling ap max ae {e:g}xD" for e in eng[1:]]
             for c, sp in enumerate(speeds):
                 if sp == "n/a":
                     continue
-                vmin, vmax = sp
+                vmin, vmax, vstart = sp
                 for (dx, d), fw in zip(diams, fz_words):
                     out.append({
                         "brand": BRAND, "grade": grades[c], "catalog_number": "",
-                        "tool_family": product or series, "operation": "; ".join(x for x in (variants[c] and f"{variants[c]} reach", side) if x),
+                        "tool_family": product or series, "operation": "; ".join(x for x in (stage[c], variants[c] and f"{variants[c]} reach", col_side[c]) if x),
                         "iso_group": letter, "material_code": f"{letter}{n}", "cmc_no": "", "material": f"Kennametal {letter}{n}",
                         "hardness": "", "hardness_hb": None, "application": "MILLING",
                         "feed_type": "fz", "values_paired": False, "dc_min_mm": d, "dc_max_mm": d,
                         "fn_min_mm_rev": None, "fn_mid_mm_rev": num(fw[4]), "fn_max_mm_rev": None,
-                        "vc_at_fn_min_m_min": vmin, "vc_at_fn_mid_m_min": None, "vc_at_fn_max_m_min": vmax,
+                        "vc_at_fn_min_m_min": vmin, "vc_at_fn_mid_m_min": vstart, "vc_at_fn_max_m_min": vmax,
                         "modifiers": {"ap_side_xD": eng[0] if len(eng) > 0 else None, "ae_side_xD": eng[1] if len(eng) > 1 else None,
                                       "ap_slot_xD": eng[2] if len(eng) > 2 else None,
                                       "slotting": slot_note or None, "series": series,

@@ -83,6 +83,17 @@ HAND_FIXES: List[Tuple[Dict[str, Any], Dict[str, Any], str]] = [
      {"vc_at_fn_max_m_min": 460}, "ModBORE roughing P1: max printed 360, reads 460"),
     ({"brand": "Kennametal", "page": 406, "vc_at_fn_max_m_min": 1714},
      {"vc_at_fn_max_m_min": 171.4}, "HTS drill P2: max printed 1714, reads 171.4"),
+    # Sandvik speed-per-feed rows with a dropped or mistyped digit (checked by hand, approved)
+    ({"brand": "Sandvik Coromant", "page": 227, "grade": "S30T", "material_code": "M3.1.C.AQ", "vc_at_fn_mid_m_min": 15},
+     {"vc_at_fn_mid_m_min": 150}, "C-2900-29 S30T cast duplex: printed 195-15-110, reads 195-150-110"),
+    ({"brand": "Sandvik Coromant", "page": 231, "grade": "S40T", "material_code": "P5.0.Z.PH", "vc_at_fn_max_m_min": 275},
+     {"vc_at_fn_max_m_min": 175}, "C-2900-29 S40T PH-hardened: printed 205-195-275, reads 205-195-175"),
+    ({"brand": "Sandvik Coromant", "page": 231, "grade": "S40T", "material_code": "P5.0.C.UT", "vc_at_fn_min_m_min": 2},
+     {"vc_at_fn_min_m_min": 265}, "C-2900-29 S40T cast ferritic: printed 2-250-235, reads 265-250-235"),
+    ({"brand": "Sandvik Coromant", "page": 233, "grade": "GC1025", "material_code": "N1.3.C.AG", "vc_at_fn_min_m_min": 110},
+     {"vc_at_fn_min_m_min": 1100}, "C-2900-29 GC1025 cast aluminium: printed 110-1100-1100, reads 1100-1100-1100"),
+    ({"brand": "Sandvik Coromant", "page": 355, "grade": "CC670", "material_code": "S2.0.Z.AN", "vc_at_fn_max_m_min": 20},
+     {"vc_at_fn_max_m_min": 260}, "C-2900-27 CC670 nickel base: printed 385-315-20, reads 385-315-260"),
 ]
 
 

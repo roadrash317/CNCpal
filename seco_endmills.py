@@ -35,6 +35,14 @@ NUM = r"(?:\d+(?:[.,]\d+)?|[.,]\d+)"
 METRIC_NUM = INCH_NUM = re.compile(rf"^{NUM}$")
 VC_RE = re.compile(rf"^({NUM})\s*\(({NUM})\s*[—–-]\s*({NUM})\)$")
 VC_SFM_TOL = 0.08       # Seco rounds sf/min
+# hand-checked: tables whose inch columns are misprinted (JC877 slot milling p601: the inch fz repeat the
+# metric numbers and the second speed line, 115 (92-130), isn't sf/min); metric values are used alone
+METRIC_ONLY = {(601, "JC877", "Slot milling")}
+# hand-checked single cells: (page, tool, metric, printed inch) where the inch figure is misprinted
+# (V31 p254-255: fz 0,085 mm printed beside 0,0050 in, should be 0,0033) and the metric value is used
+INCH_FZ_MISPRINT = {(254, "V31", "0,085", "0,0050"), (255, "V31", "0,085", "0,0050")}
+# (page, tool, SMG) whose sf/min line is misprinted (XS5061 p707 S2: 44 sf/min min for 15 m/min); metric used
+INCH_VC_MISPRINT = {(707, "XS5061", "S2")}
 FZ_INCH_TOL = 0.12      # inch fz printed to 2 significant figures (0.00019 for 0,0048)
 
 
@@ -119,11 +127,24 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             if vc is None:
                 warnings.append(f"{where}: {tool} {operation} {smg}: speed not read; skipped")
                 continue
-            if not vc[0] <= vc[1] <= vc[2]:      # misprint: kept; the loader trusts the printed max
+            range_note = {}
+            if not vc[0] <= vc[1] <= vc[2]:
+                # the printed target is trusted and the range widened to include it (checked by hand: Seco prints
+                # a tool-specific target beside the family range, the same in m/min and sf/min; on copy milling the
+                # rounded edge sends the cutting force up the spindle, so a higher maximum holds). A range printed
+                # backwards (XSB720 150-140) is read low to high first
+                widened = (min(vc), vc[1], max(vc))
                 warnings.append(f"{where}: {tool} {operation} {smg}: target speed {vc[1]:g} outside its range "
-                                f"{vc[0]:g}-{vc[2]:g} (misprint); max used")
+                                f"{vc[0]:g}-{vc[2]:g}; range widened to {widened[0]:g}-{widened[2]:g}")
+                range_note = {"misprint": {"note": "target outside the printed range; range widened to include it",
+                                           "printed": {"vc_at_fn_min_m_min": vc[0], "vc_at_fn_max_m_min": vc[2]}}}
             speed_note = {}
-            if vc_in is None or not all(_close(a, b, 3.28084, VC_SFM_TOL) for a, b in zip(vc, vc_in)):
+            if (page.number + 1, tool, operation) in METRIC_ONLY or \
+                    any(pg == page.number + 1 and t in f"{tool} {operation}" and sg == smg for pg, t, sg in INCH_VC_MISPRINT):
+                # hand-checked: the inch columns repeat the metric feeds and the second speed line isn't sf/min
+                vc_in = None
+                speed_note = {"speed_note": "the catalog's inch columns are misprinted here; metric values used"}
+            elif vc_in is None or not all(_close(a, b, 3.28084, VC_SFM_TOL) for a, b in zip(vc, vc_in)):
                 if vc_in is not None and all(a * 3.28084 <= b * 1.1 for a, b in zip(vc, vc_in)):   # 10 %: values are rounded
                     # every m/min value is at or below its sf/min twin: run the lower, metric speeds. A faster
                     # side or slot milling speed than the catalog's lower figure risks breaking the end mill
@@ -133,6 +154,8 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                 else:
                     warnings.append(f"{where}: {tool} {operation} {smg}: speed {vc} doesn't match sf/min {vc_in}; skipped")
                     continue
+            if range_note:
+                vc = (min(vc), vc[1], max(vc))
             op = "; ".join(x for x in (re.sub(r"^[-–]\s*", "", operation).lower(),
                                        ", ".join(x for x in (f"ae = {num(ae):g} x DC" if ae else "",
                                                              f"ap = {num(ap):g} x DC" if ap else "") if x)) if x)
@@ -142,7 +165,9 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                 fz_in = cell(i_ws, cx, INCH_NUM, gap / 2)
                 if fz is None:
                     continue
-                if fz_in is None or not _close(num(fz), num(fz_in), 1 / 25.4, FZ_INCH_TOL):
+                if (page.number + 1, tool, operation) not in METRIC_ONLY and \
+                        (page.number + 1, tool, fz, fz_in) not in INCH_FZ_MISPRINT and \
+                        (fz_in is None or not _close(num(fz), num(fz_in), 1 / 25.4, FZ_INCH_TOL)):
                     warnings.append(f"{where}: {tool} {operation} {smg} DC {dc:g}: fz {fz} doesn't match "
                                     f"inch {fz_in}; cell skipped")
                     continue
@@ -160,7 +185,7 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                                   "feed_note": "fz = feed per tooth (mm) for this cutter diameter"}
                                  | ({"coolant": ", ".join(COOLANT[c] for c in coolant.split("/"))} if coolant else {})
                                  | ({"ae_x_dc": num(ae)} if ae else {}) | ({"ap_x_dc": num(ap)} if ap else {})
-                                 | speed_note,
+                                 | speed_note | range_note,
                     "source": source, "page": page.number + 1,
                 })
     return rows, warnings

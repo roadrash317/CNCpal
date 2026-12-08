@@ -23,6 +23,16 @@ GROUP_RE = re.compile(r"^\d(?:/\d)?$")
 SKIP = {"Material", "Group", "Cutting", "Speed", "vc", "m/min", "—", "ISO"}
 
 
+# hand-checked misprints (page, grade, printed max) -> max. WMT grooving p1075, N2-N6: the WU10PT / WU25PT
+# max column prints 80, copied from the WU10HT block beside it; N1 of the same grade gives the real max
+MAX_FIXES = {(1075, "WU10PT", 80.0): 160.0, (1075, "WU25PT", 80.0): 130.0}
+# WMT p1075 N7 (aluminium-based MMC) prints max below min (WU10PT 140/150/120, WU25PT 110/120/105) and can't be
+# trusted. CNCpal's own estimate, approved: N1 of the same grade scaled by WIDIA's N7 / N1 ratio for coated
+# grooving grades (TN6010 / TN6025 on p1110: 550/600, 700/750, 850/900), rounded to 5 m/min
+N7_RATIO = (550 / 600, 700 / 750, 850 / 900)
+N7_ESTIMATE_PAGES = {1075}
+
+
 def num(t: str) -> float:
     return float(t.replace(",", "."))
 
@@ -102,6 +112,7 @@ def parse_triple_page(page: pymupdf.Page, source: str, application: str, family:
         l = ls.pop()
         for r in block:
             letter_of[r[1]] = l
+    n1_speeds: Dict[str, tuple] = {}
     for kind, y, ws, extra in seq:
         if kind == "af":
             vals = {g: (cell(ws, mn), cell(ws, mx)) for g, mn, st, mx in cols}
@@ -115,10 +126,30 @@ def parse_triple_page(page: pymupdf.Page, source: str, application: str, family:
         if not letter:
             continue
         for g, mn, st, mx in cols:
+            if letter == "N" and grp == "1":
+                n1_speeds[g] = (cell(ws, mn), cell(ws, st), cell(ws, mx))
             a, b, c = cell(ws, mn), cell(ws, st), cell(ws, mx)
             if not (a and b and c and NUM_RE.match(a) and NUM_RE.match(c)):
                 continue
             vs = [num(a), num(b) if NUM_RE.match(b) else None, num(c)]
+            fix = MAX_FIXES.get((page.number + 1, g, vs[2]))
+            misprint = {}
+            n1 = n1_speeds.get(g)
+            if (page.number + 1 in N7_ESTIMATE_PAGES and letter == "N" and grp == "7" and vs[2] < vs[0]
+                    and n1 and all(x and NUM_RE.match(x) for x in n1)):
+                est = [5 * round(num(x) * k / 5) for x, k in zip(n1, N7_RATIO)]
+                misprint = {"misprint": {"note": "N7 printed max below min; not trusted",
+                                         "printed": {"vc_at_fn_min_m_min": vs[0], "vc_at_fn_mid_m_min": vs[1],
+                                                     "vc_at_fn_max_m_min": vs[2]}},
+                            "catalog_note": "CNCpal estimate, not a catalog value: the catalog's N7 speeds are misprinted, "
+                                            f"so these are this grade's N1 speeds scaled by WIDIA's own N7 / N1 ratio "
+                                            f"for coated grooving grades (about 92-94%)"}
+                vs = [float(x) for x in est]
+                fix = None
+            if fix and vs[2] < vs[0]:
+                misprint = {"misprint": {"note": f"max printed {vs[2]:g}, copied from the next grade's column; "
+                                                 f"{fix:g} as in N1", "printed": {"vc_at_fn_max_m_min": vs[2]}}}
+                vs[2] = fix
             if vs[2] < vs[0]:
                 warnings.append(f"{where}: {letter}{grp} {g}: speeds out of order; max used")
             for n in grp.split("/"):
@@ -132,7 +163,7 @@ def parse_triple_page(page: pymupdf.Page, source: str, application: str, family:
                     "fn_min_mm_rev": fr[0] if fr else None, "fn_mid_mm_rev": None, "fn_max_mm_rev": fr[1] if fr else None,
                     "vc_at_fn_min_m_min": vs[0], "vc_at_fn_mid_m_min": vs[1], "vc_at_fn_max_m_min": vs[2],
                     "ap_mm": (ap or {}).get(g, (None, None))[1],
-                    "modifiers": {"speed_note": "cutting speed min / starting value / max"}
+                    "modifiers": {"speed_note": "cutting speed min / starting value / max"} | misprint
                                  | ({"ap_range_mm": list(ap[g])} if ap and g in ap else {})
                                  | ({"printed_group": f"{letter}{grp}"} if "/" in grp else {}),
                     "source": source, "page": page.number + 1})
