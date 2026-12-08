@@ -16,8 +16,8 @@ from sandvik_catalog import Word, _cx, _lines
 
 BRAND = "Seco Tools"
 SMG_RE = re.compile(r"^[PMKNSHO]\d{1,2}$")
-GRADE_RE = re.compile(r"^(?:[A-Z]{1,4}\d{2,4}[A-Z]?|\d{3,4})$")
-FEED_RE = re.compile(r"^\d,\d+$")
+GRADE_RE = re.compile(r"^(?:[A-Z]{1,4}\d{2,4}[A-Z]?|\d{3,4}|KX)$")     # KX: Seco's uncoated grade for aluminium
+FEED_RE = re.compile(r"^\d(?:,\d+)?$")       # a whole-number feed ("1") has no decimal comma
 AP_RE = re.compile(r"^\d{1,2},\d+$")
 INT_RE = re.compile(r"^\d{2,5}$")      # SFM reaches 5 digits (aluminium: 10825)
 SFM_TOL = 0.07          # Seco rounds SFM (e.g. 820 m/min printed as 2650 sfm); allow 7 %
