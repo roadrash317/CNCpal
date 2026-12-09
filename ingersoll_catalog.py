@@ -558,7 +558,7 @@ def parse_named_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                         mtext = min(lines, key=lambda ln: abs(ln[0] - cy))[1] if split else mtext0
                         # a hardness range printed close to the name ("Mild 1018-1045 125-425"), stray commas
                         mtext = re.sub(r"\s+\d{2,3}-\d{3}$", "", mtext).strip(" ,")
-                        if re.match(r"Recommended Starting Ranges", mtext):
+                        if re.match(r"Recommended[\s/]*Starting Ranges", f"{block} {mtext}".strip()) or re.match(r"Recommended[\s/]*Starting Ranges", mtext):
                             continue          # p376: the note under the table, not a material
                         key = classify(block, mtext)
                         if not key:
