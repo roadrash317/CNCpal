@@ -190,19 +190,99 @@ def parse_reamer_guide_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict]
         speed = _cell(words, speed_col, cy) if speed_col else ""
         v = _rng(speed)
         groups = _groups(REAMER_GROUPS, mat)
+        sets = [(groups, v, {})]
+        si = re.fullmatch(r"Si<7%\s*(\d+-\d+)\s*Si<7%\s*(\d+-\d+)", speed)
+        if re.match(r"Aluminum Alloy", mat) and si:
+            # two speeds, both labelled Si<7% (p416): one label is a misprint for Si>7%. High-silicon
+            # aluminium is the abrasive one, run slower: the lower speed goes to ISCAR's aged and
+            # high-silicon cast groups, the higher one to wrought and low-silicon cast (all over 80 HB)
+            lo, hi = sorted((_rng(si.group(1)), _rng(si.group(2))))
+            note = {"misprint": f"speed printed {speed!r}: both labelled Si<7%; the lower speed read as Si>7%"}
+            sets = [(["22", "23"], hi, note | {"silicon": "Si<7%"}), (["24", "25"], lo, note | {"silicon": "Si>7%"})]
+            groups, v = ["22"], hi
         if not groups or not v:
             warnings.append(f"{where}: {mat[:30]!r} speed {speed!r}: no ISCAR group in the mapping or no single speed; skipped")
             continue
         allowance = next((w[4] for w in ws if 365 < _cx(w) < feed[0] and _rng(w[4]) and "." in w[4]), None)
         f = _rng(feed[4])
-        for g in groups:
-            out.append(_row(family, "Machining Conditions for Solid Carbide Reamers", mat, g, "REAMING", "fn",
-                            (f[0], None, f[1]), (v[0], None, v[1]), (d0, d1),
-                            {"material_category": mat, "reaming_allowance_mm": allowance, "speed_note": "min-max",
-                             "grade_note": "the table prints no grade; the tool family is used as the grade",
-                             "group_note": "ISCAR prints a material and strength band, mapped to ISCAR groups (project mapping)"},
-                            source, page.number + 1))
+        for groups, v, extra in sets:
+            for g in groups:
+                out.append(_row(family, "Machining Conditions for Solid Carbide Reamers", mat, g, "REAMING", "fn",
+                                (f[0], None, f[1]), (v[0], None, v[1]), (d0, d1),
+                                {"material_category": mat, "reaming_allowance_mm": allowance, "speed_note": "min-max",
+                                 "grade_note": "the table prints no grade; the tool family is used as the grade",
+                                 "group_note": "ISCAR prints a material and strength band, mapped to ISCAR groups (project mapping)"}
+                                | extra, source, page.number + 1))
     return out, warnings
+
+
+# ---------------------------------------------------------------------------
+# Multi-function tools (XCMT-MF inserts, PICCO-MF): one grade named in the speed header
+# ("Cutting speed: Vc (m/min) for IC908"), a drilling and a turning speed per material, then
+# ap and feed per insert size (or tool diameter) and machining type
+# ---------------------------------------------------------------------------
+MF_TYPES = ("External Turning", "Face Turning", "Drilling")
+MF_VAL_RE = re.compile(r"^(\d*\.?\d+)\s*\((\d*\.?\d+)\s*-\s*(\d*\.?\d+)\)$")
+
+
+def parse_multifunction_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    where = f"page {page.number + 1}"
+    lines = [ln.strip() for ln in page.get_text().split("\n") if ln.strip()]
+    hdr = next((i for i, ln in enumerate(lines) if re.match(r"Cutting speed:\s*Vc\s*\(m/min\)\s*for\s+(IC\w+)", ln, re.I)), None)
+    if hdr is None or lines[hdr + 1:hdr + 3] != ["Drilling", "Turning & Boring"]:
+        return [], []
+    grade = re.search(r"for\s+(IC\w+)", lines[hdr]).group(1)
+    title = next((ln for ln in lines if re.search(r"Recommended Cutting Conditions", ln)), "")
+    family = re.sub(r"^Recommended Cutting Conditions for\s+|\s+Recommended Cutting Conditions$", "", title).strip() or grade
+    # speed rows: material, VDI groups ("8, 9" / "15,16" / "21-24"), hardness, drilling speed, turning speed
+    speeds: Dict[str, Tuple[str, Tuple[float, float], Tuple[float, float]]] = {}
+    i = hdr + 3
+    while i + 4 < len(lines) and not re.match(r"(Recommended Cutting Conditions|Feed \(f\))", lines[i]):
+        mat, grp, _hb, vd, vt = lines[i:i + 5]
+        d, t = _rng(vd), _rng(vt)
+        m = re.fullmatch(r"(\d+)\s*-\s*(\d+)", grp)
+        groups = ([str(n) for n in range(int(m.group(1)), int(m.group(2)) + 1)] if m
+                  else re.findall(r"\d+", grp))
+        if not d or not t or not groups:
+            warnings_ = f"{where}: speed row {mat!r} not understood; table skipped"
+            return [], [warnings_]
+        for g in groups:
+            speeds[g] = (mat, d, t)
+        i += 5
+    # feed tables: a size line (insert "XCMT 040104" or tool diameter "3-4"), then (type, ap, f) triples
+    out: List[Dict] = []
+    variant, size = "", None
+    while i < len(lines):
+        ln = lines[i]
+        m = re.match(r"Feed \(f\) and Depth of Cut \(ap\)\s*(.*)$", ln)
+        if m:
+            variant = m.group(1).strip()
+        elif ln in MF_TYPES and i + 2 < len(lines) and size is not None:
+            ap, f = lines[i + 1], MF_VAL_RE.match(lines[i + 2].replace(" ", ""))
+            if f:
+                a = MF_VAL_RE.match(ap.replace(" ", ""))
+                vi = 1 if ln == "Drilling" else 2
+                op = f"{ln}" + (f", {variant} tool" if variant else "")
+                dc = (float(size[0]), float(size[1])) if size[0] else (None, None)
+                for g, sp in speeds.items():
+                    row = _row(grade, family, op, g, "DRILLING" if ln == "Drilling" else "GENERAL TURNING", "fn",
+                               (float(f.group(2)), float(f.group(1)), float(f.group(3))),
+                               (sp[vi][0], None, sp[vi][1]), dc,
+                               {"material_category": sp[0], "speed_note": "min-max",
+                                "speed_column": "Drilling" if ln == "Drilling" else "Turning & Boring",
+                                "ap_range_mm": ap if a else None}, source, page.number + 1)
+                    row["catalog_number"] = size[2]
+                    row["ap_mm"] = float(a.group(1)) if a else None
+                    out.append(row)
+                i += 3
+                continue
+        elif re.fullmatch(r"XCMT\s+[\w.]+", ln):
+            size = (None, None, ln.replace("  ", " "))
+        elif re.fullmatch(r"(\d+)-(\d+)", ln) and i + 1 < len(lines) and lines[i + 1] in MF_TYPES:
+            a, b = ln.split("-")
+            size = (a, b, "")
+        i += 1
+    return out, []
 
 
 def parse_iscar_guides(path: str, source: str) -> Tuple[List[Dict], List[str]]:
@@ -215,6 +295,8 @@ def parse_iscar_guides(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                 r, w = parse_boring_guide_page(page, source)
             elif "Reaming Allowance" in t and "Reamer Diameter" in t and "Cutting" in t:
                 r, w = parse_reamer_guide_page(page, source)
+            elif re.search(r"Cutting speed:\s*Vc\s*\(m/min\)\s*for\s+IC", t, re.I):
+                r, w = parse_multifunction_page(page, source)
             else:
                 continue
             rows += r
