@@ -253,11 +253,16 @@
   }
   function feedCell(r, R) {
     const ft = R.feedType(r) === "hex" ? "fz" : R.feedType(r);
-    const fs = (r._feeds || R.feeds(r)).filter((x) => x != null).map((x) => feed(x, ft));
-    if (!fs.length) return h("td", { class: "mono nowrap c-feed", "data-label": "Feed", text: "—" });
-    return h("td", { class: "nowrap c-feed", "data-label": "Feed" }, h("div", { class: "mono", text: `${ft} ${fs.join(" · ")} ${feedUnit(ft)}` }),
+    // min / mid / max feeds are listed with "·"; a min and max with no mid is a range, shown with "–"
+    const list = (arr) => {
+      const vals = arr.filter((x) => x != null).map((x) => feed(x, ft));
+      return vals.join(arr.length === 3 && arr[0] != null && arr[1] == null && arr[2] != null ? " – " : " · ");
+    };
+    const raw = r._feeds || R.feeds(r);
+    if (!raw.some((x) => x != null)) return h("td", { class: "mono nowrap c-feed", "data-label": "Feed", text: "—" });
+    return h("td", { class: "nowrap c-feed", "data-label": "Feed" }, h("div", { class: "mono", text: `${ft} ${list(raw)} ${feedUnit(ft)}` }),
       r._calc ? h("div", { class: "calc", title: r._calc, text: "calculated" }) : null,
-      r._calc && R.feedType(r) !== "hex" ? h("div", { class: "small muted mono", text: `printed ${r._printedFeeds.filter((x) => x != null).map((x) => feed(x, ft)).join(" · ")}` }) : null);
+      r._calc && R.feedType(r) !== "hex" ? h("div", { class: "small muted mono", text: `printed ${list(r._printedFeeds)}` }) : null);
   }
 
   // ---------- routing ----------
