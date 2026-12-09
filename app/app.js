@@ -522,7 +522,7 @@
           h("span", { class: "small muted", text: `bar = 10th–90th percentile of each brand's rows, mark = median · Vc in ${vcUnit()}` })),
         anyEst ? h("p", { class: "note-est", text: hrc
           ? "Dashed bars are estimates: Seco doesn't list this material hardened, so CNCpal uses Seco's hardened group for this kind of steel. Treat them as a starting point."
-          : "Dashed bars are estimates: that brand's catalog doesn't list this material, so CNCpal placed it in one of the brand's groups from the other brands' groups. Treat them as a starting point." }) : null,
+          : "Dashed bars are estimates: either the brand's catalog doesn't list this material, so CNCpal placed it in one of the brand's groups from the other brands' groups, or the brand prints nothing for this material and operation, so CNCpal scaled the brand's speeds on its other groups by machinability %. Treat them as a starting point." }) : null,
         apps.length ? h("div", { class: "grid-apps" }, apps.map((a) => appCard(wnr, a, byApp[a], scale, hrc)))
           : h("p", { class: "card empty", text: hrc ? `No brand prints speeds for this material ${hrc === AGED ? "aged" : `at ${hrc} HRC`}.` : "No brand prints cutting data for this material yet." }),
         compareSection(wnr, q, hrc, alive));
@@ -620,7 +620,8 @@
   // the fastest grade. Across brands there is no common scale, so the overall pick is labelled for what it is.
   const BASIS_TEXT = {
     "catalog recommended": "Catalog recommended", "catalog first choice": "Catalog first choice",
-    "fastest grade": "Fastest grade", "no speeds for this material": "No speeds for this material"
+    "fastest grade": "Fastest grade", "no speeds for this material": "No speeds for this material",
+    "machinability estimate": "Machinability estimate"
   };
   const CUTS = ["finishing", "medium", "roughing"];
   const cap = (t) => t ? t[0].toUpperCase() + t.slice(1) : t;
@@ -725,6 +726,7 @@
       list.length > 1 ? h("p", { class: "small", style: "margin:0" }, h("span", { class: "muted", text: "Also: " }),
         list.slice(1).map((x, i) => [i ? ", " : "", h("b", { class: "mono", text: x.grade }),
           h("span", { class: "muted", text: ` (${x.vc_median_m_min != null ? vc(x.vc_median_m_min) : "—"}${x.basis.startsWith("catalog") ? ", catalog" : ""})` })]).flat()) : null,
+      p.estimated ? h("p", { class: "note-est", style: "margin:0", text: `${brandShort(brand)} prints no ${APPS[app] ? APPS[app].toLowerCase() : ""} data for this material: these speeds are its catalog speeds on its other material groups, scaled by machinability %; feeds as printed. ` + EST_NOTE }) : null,
       h("a", { class: "small", href: withHrc(`#/m/${encodeURIComponent(wnr)}/speeds?app=${encodeURIComponent(app)}&brand=${encodeURIComponent(brand)}`, hrc), text: "All rows for this brand →" }));
   }
   function insertResults(rows, wnr, mname, code, cut, hrc) {
@@ -838,7 +840,7 @@
         rows.length ? h("div", { class: "card tablebox" }, speedsTable(shown, milling))
           : h("p", { class: "card empty", text: brandEmpty ? NO_TOOLS : dia != null ? "No rows for this diameter. Clear the diameter to see every row."
             : hrc ? `No ${APPS[app] ? APPS[app].toLowerCase() : ""} speeds for this material ${hrc === AGED ? "aged" : `at ${hrc} HRC`}. Choose another condition or operation.` : "No rows for this filter." }),
-        h("p", { class: "small muted", style: "margin:0;max-width:880px", text: "Where a catalog pairs each speed with a feed, the range reads speed at light · start · heavy feed. Where it gives only a speed window, the start is the middle of the window. Grade fit: the grade's speed relative to the brand's fastest grade for this material group (100% = fastest). Tables printed per tool diameter apply to the nearest printed size." }));
+        h("p", { class: "small muted", style: "margin:0;max-width:880px", text: "Where a catalog pairs each speed with a feed, the range reads speed at light · start · heavy feed. Where it gives only a speed window, the start is the middle of the window. Grade fit: the grade's speed relative to the brand's fastest grade for this material group (100% = fastest). Tables printed per tool diameter apply to the nearest printed size. A brand that prints nothing for this material and operation gets estimated rows (source: CNCpal machinability estimate): its printed rows for the same grade on its other material groups, speed scaled by machinability %, feeds as printed." }));
     } catch (err) { showError(view, err); }
   }
   function speedsTable(rows, milling) {
@@ -860,7 +862,8 @@
             h("div", { class: "small muted", text: (r.brand_material || "").slice(0, 60) })),
           h("td", { class: "c-tool" }, h("div", { text: r.tool_family || APPS[r.application] }), h("div", { class: "small muted", text: (r.operation || "") + dia }),
             milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null,
-            r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null),
+            r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null,
+            r.modifiers && r.modifiers.machinability_estimate ? h("div", { class: "engnote", text: EST_NOTE }) : null),
           h("td", { class: "num big c-vc", "data-label": `Start Vc · ${vcUnit()}`, text: r.vc_typical_m_min != null ? String(vc(r.vc_typical_m_min)) : "—" }),
           h("td", { class: "mono nowrap c-range", "data-label": `Vc range · ${vcUnit()}`, text: range }),
           feedCell(r, R_REC),
