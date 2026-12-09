@@ -276,6 +276,9 @@ def parse_speed_by_grade_page(page: pymupdf.Page, source: str) -> Tuple[List[Dic
 # Cells may be split over two or three lines ("0,08" over "-0,15"), so cells are rebuilt from words
 # whose x extents overlap within the row's band of lines.
 # ---------------------------------------------------------------------------
+# the inch twin (p428) of the Pxx-EN1/EN2-06 table prints its K6 / K7 rows shifted a column and leaves CP15
+# empty; the metric page agrees with the rows around it, so its value is used (approved)
+TRUST_METRIC = {(427, "K6", "CP15"), (427, "K7", "CP15")}
 FRANGE_RE = re.compile(r"^(\d*[.,]\d+)-(\d*[.,]\d+|\d+)$")   # inch pages drop the leading 0 (".004-.006"); Nanojet prints "0,5-1"
 VC_RE = re.compile(r"^(\d{1,4})(?:\((\d{1,4})-(\d{1,4})\))?$")
 
@@ -377,7 +380,8 @@ def parse_reaming_page(page: pymupdf.Page, source: str, twin: Optional[pymupdf.P
                 continue
             mid = float(m.group(1))
             lo, hi = (float(m.group(2)), float(m.group(3))) if m.group(2) else (None, None)
-            if sfm is not None:
+            trusted = (page.number + 1, smg, g) in TRUST_METRIC
+            if sfm is not None and not trusted:
                 s = sfm.get((smg, g))
                 if s is None or not _sfm_ok(mid, s):
                     warnings.append(f"{where}: {reamer} {smg} {g}: {mid:g} m/min has no matching sfm ({s}) on the inch page; skipped")
@@ -388,6 +392,9 @@ def parse_reaming_page(page: pymupdf.Page, source: str, twin: Optional[pymupdf.P
                            (None, None), None, (lo, mid, hi), {"reamer": label, "ap_mm": ap} if ap else {"reamer": label},
                            source, page.number + 1)
                 row["fn_min_mm_rev"], row["fn_max_mm_rev"] = a, b
+                if trusted:
+                    row["modifiers"]["catalog_note"] = ("the inch page prints this row shifted (no CP15 value); "
+                                                        "the metric page's value is used")
                 out.append(row)
     return out, warnings
 
