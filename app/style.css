@@ -172,6 +172,11 @@ a.tp-grade { color: var(--ink); }
 .bp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; }
 .bp-card { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; }
 .bp-card.estimate { background: var(--row-est); }
+a.bp-link { color: var(--ink); text-decoration: none; transition: border-color .12s, background-color .12s; }
+a.bp-link:hover, a.bp-link:focus-visible { color: var(--ink); border-color: var(--accent); background: var(--hover); }
+a.bp-link.estimate:hover, a.bp-link.estimate:focus-visible { background: var(--row-est); }
+.bp-more { margin-top: auto; color: var(--accent); font-weight: 600; }
+a.bp-link:hover .bp-more { color: var(--accent-ink); }
 .bp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bp-head b { font-size: 17px; margin-right: auto; }
 .basis { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; border-radius: 4px; padding: 2px 7px; background: var(--chip); color: var(--muted); }

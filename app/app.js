@@ -694,12 +694,14 @@
       const top = topPick(firsts);
       setView(head,
         !picks.length ? h("p", { class: "card empty", text: `No brand prints ${APPS[app] ? APPS[app].toLowerCase() : ""} data for ${mname}.` }) : null,
-        top ? h("section", { class: "card top-pick", "aria-labelledby": "tp" },
+        top ? h("a", { class: "card top-pick bp-link", href: speedsHref(wnr, app, top.brand, hrc),
+            "aria-label": `Overall pick, ${brandShort(top.brand)} ${top.grade}: open speeds and feeds` },
           h("div", { class: "eyebrow", id: "tp", text: "Overall pick" }),
           h("div", { class: "tp-main" },
             h("div", {}, h("div", { class: "small muted", text: brandShort(top.brand) }), h("div", { class: "tp-grade mono", text: top.grade })),
             h("div", { class: "tp-vc" }, h("span", { class: "label", text: `Start Vc · ${vcUnit()}` }), h("b", { class: "mono", text: String(vc(top.vc_median_m_min)) }))),
-          h("p", { class: "small muted", style: "margin:0", text: "The highest catalog starting speed among the brands' first picks, from brands that list this material themselves (estimates only if none do) and preferring catalog picks. Brands rate speeds on their own scales, so this is the fastest-rated start, not a measured best: check the brand cards below." })) : null,
+          h("p", { class: "small muted", style: "margin:0", text: "The highest catalog starting speed among the brands' first picks, from brands that list this material themselves (estimates only if none do) and preferring catalog picks. Brands rate speeds on their own scales, so this is the fastest-rated start, not a measured best: check the brand cards below." }),
+          h("span", { class: "small bp-more", "aria-hidden": "true", text: `Open ${brandShort(top.brand)} speeds and feeds${app === "MILLING" ? " (adjust ae / ap)" : ""} →` })) : null,
         h("div", { class: "bp-grid" }, allBrands(byBrand.keys()).map((b) => byBrand.has(b) ? brandCard(b, byBrand.get(b), wnr, app, cut, hrc)
           : h("section", { class: "card bp-card bp-none", "aria-label": brandShort(b) },
               h("div", { class: "bp-head" }, h("b", { text: brandShort(b) })),
@@ -711,7 +713,9 @@
     const p = list[0];
     const cbs = (p.chipbreakers || []).filter((c) => !cut || c.class === cut);
     const ft = p.feed_type === "hex" ? "fz" : p.feed_type;
-    return h("section", { class: "card bp-card" + (p.code_inferred ? " estimate" : ""), "aria-label": brandShort(brand) },
+    // the whole card opens the brand's speeds page for this operation (engagement sliders for milling)
+    return h("a", { class: "card bp-card bp-link" + (p.code_inferred ? " estimate" : ""), href: speedsHref(wnr, app, brand, hrc),
+      "aria-label": `${brandShort(brand)}, ${p.grade}: open speeds and feeds` },
       h("div", { class: "bp-head" }, h("b", { text: brandShort(brand) }), basisTag(p),
         p.code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null),
       h("div", { class: "bp-main" },
@@ -732,8 +736,10 @@
         list.slice(1).map((x, i) => [i ? ", " : "", h("b", { class: "mono", text: x.grade }),
           h("span", { class: "muted", text: ` (${x.vc_median_m_min != null ? vc(x.vc_median_m_min) : "—"}${x.basis.startsWith("catalog") ? ", catalog" : ""})` })]).flat()) : null,
       p.estimated ? h("p", { class: "note-est", style: "margin:0", text: `${brandShort(brand)} prints no ${APPS[app] ? APPS[app].toLowerCase() : ""} data for this material: these speeds are its catalog speeds on its other material groups, scaled by machinability %; feeds as printed. ` + EST_NOTE }) : null,
-      h("a", { class: "small", href: withHrc(`#/m/${encodeURIComponent(wnr)}/speeds?app=${encodeURIComponent(app)}&brand=${encodeURIComponent(brand)}`, hrc), text: "All rows for this brand →" }));
+      h("span", { class: "small bp-more", "aria-hidden": "true", text: `Open speeds and feeds${app === "MILLING" ? " (adjust ae / ap)" : ""} →` }));
   }
+  const speedsHref = (wnr, app, brand, hrc) =>
+    withHrc(`#/m/${encodeURIComponent(wnr)}/speeds?app=${encodeURIComponent(app)}&brand=${encodeURIComponent(brand)}`, hrc);
   function insertResults(rows, wnr, mname, code, cut, hrc) {
     if (!rows || !rows.length) return h("p", { class: "card empty", text: `No inserts starting with ${code.toUpperCase()}. Try the shape and size only, e.g. CNMG 12 04 08 or CNMG120408.` });
     const shown = rows.filter((r) => !cut || r.cut_class === cut);
