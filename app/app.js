@@ -46,6 +46,24 @@
   };
   const BRAND_SHORT = { "Sandvik Coromant": "Sandvik", "Seco Tools": "Seco", "Widia": "WIDIA" };
   const brandShort = (b) => BRAND_SHORT[b] || b;
+  // each brand's catalog download page, for "Click for source"
+  const CATALOG_URL = {
+    "Sandvik Coromant": "https://www.sandvik.coromant.com/en-us/downloads",
+    "Seco Tools": "https://www.secotools.com/article/85178",
+    "Kennametal": "https://www.kennametal.com/us/en/resources/catalogs-literature.html",
+    "Widia": "https://www.widia.com/us/en/resources/catalogs-literature.html",
+    "ISCAR": "https://www.iscar.com/en-hq/catalog",
+    "Ingersoll": "https://www.ingersoll-imc.com/catalogs",
+    "Hertel": "https://www.mscdirect.com/products/hertel-products",
+  };
+  // "Information obtained from Sandvik's catalog. Click for source"; the catalog file and page in the tooltip
+  function srcNote(brand, source, page) {
+    const url = CATALOG_URL[brand];
+    const where = source ? `${source}${page ? ", page " + page : ""}` : "";
+    return h("span", { class: "small muted src-note", title: where || null },
+      `Information obtained from ${brandShort(brand)}'s catalog.`,
+      url ? [" ", h("a", { href: url, target: "_blank", rel: "noopener", title: where ? `Brand catalog page. Look for ${where}` : null, text: "Click for source" })] : null);
+  }
   // Every brand in the database, so each one can be chosen even for an operation it has no data for
   const ALL_BRANDS = ["Sandvik Coromant", "Seco Tools", "Kennametal", "ISCAR", "Widia", "Ingersoll", "Hertel"];
   const NO_TOOLS = "No tools are available for this type of machining.";
@@ -823,7 +841,7 @@
         h("div", { class: "eyebrow", id: "tp", text: "Overall pick" }),
         h("div", { class: "tp-main" },
           h("div", {}, h("div", { class: "small muted", text: `${brandShort(top.brand)} · ${top.grade}` }),
-            h("a", { class: "tp-grade mono", href: withHrc(`#/t/${encodeURIComponent(top.brand)}/${encodeURIComponent(top.insert_code)}?m=${encodeURIComponent(wnr)}`, hrc), text: top.insert_code })),
+            h("a", { class: "tp-grade mono", href: withHrc(`#/t/${encodeURIComponent(top.brand)}/${encodeURIComponent(top.insert_code)}?m=${encodeURIComponent(wnr)}&g=${encodeURIComponent(top.grade)}`, hrc), text: top.insert_code })),
           h("div", { class: "tp-vc" }, h("span", { class: "label", text: `Start Vc · ${vcUnit()}` }), h("b", { class: "mono", text: String(vc(top.vc_median_m_min)) }))),
         h("p", { class: "small muted", style: "margin:0", text: "The highest catalog starting speed among each brand's first insert, preferring brands that list this material themselves and catalog picks. Brands rate speeds on their own scales: compare within a brand first." })) : null,
       byBrand.size ? h("div", { class: "bp-grid" }, [...byBrand.entries()].map(([b, l]) =>
@@ -831,7 +849,7 @@
           h("div", { class: "bp-head" }, h("b", { text: brandShort(b) }), l[0].code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null),
           h("ol", { class: "bp-ins" }, l.slice(0, 3).map((r) => h("li", {},
             h("div", { class: "bp-ins-row" },
-              h("a", { class: "mono", style: "font-weight:600", href: withHrc(`#/t/${encodeURIComponent(r.brand)}/${encodeURIComponent(r.insert_code)}?m=${encodeURIComponent(wnr)}`, hrc), text: r.insert_code }),
+              h("a", { class: "mono", style: "font-weight:600", href: withHrc(`#/t/${encodeURIComponent(r.brand)}/${encodeURIComponent(r.insert_code)}?m=${encodeURIComponent(wnr)}&g=${encodeURIComponent(r.grade)}`, hrc), text: r.insert_code }),
               h("b", { class: "mono", text: r.vc_median_m_min != null ? `${vc(r.vc_median_m_min)} ${vcUnit()}` : "—" })),
             h("div", { class: "small" }, h("span", { class: "mono", text: r.grade }), " ", basisTag(r)),
             h("div", { class: "small muted", text: [r.cut_class ? `${r.cut_class} chipbreaker ${r.chipbreaker}` : (r.chipbreaker ? `chipbreaker ${r.chipbreaker}` : ""),
@@ -948,7 +966,8 @@
           h("td", { class: "num big c-vc", "data-label": `Start Vc · ${vcUnit()}`, text: r.vc_typical_m_min != null ? String(vc(r.vc_typical_m_min)) : "—" }),
           h("td", { class: "mono nowrap c-range", "data-label": `Vc range · ${vcUnit()}`, text: range }),
           feedCell(r, R_REC),
-          h("td", { class: "small muted c-src", text: `${r.source || ""}${r.page ? " p. " + r.page : ""}` }));
+          h("td", { class: "small muted c-src" }, r.code_inferred || (r.modifiers && r.modifiers.machinability_estimate)
+            ? `${r.source || ""}${r.page ? " p. " + r.page : ""}` : srcNote(r.brand, r.source, r.page)));
       })));
   }
 
@@ -971,7 +990,7 @@
     return h("div", { style: "display:flex;flex-direction:column;gap:14px" },
       gauge("Depth of cut ap", w.ap_min_mm, w.ap_start_mm, w.ap_max_mm, (x) => len(x, 3), lenUnit(), w.start_printed),
       gauge("Feed fn", w.fn_min_mm_rev, w.fn_start_mm_rev, w.fn_max_mm_rev, (x) => feed(x, "fn"), feedUnit("fn"), w.start_printed),
-      h("span", { class: "small muted", text: `${w.basis} · ${w.source}${w.page ? " p. " + w.page : ""}${w.start_printed ? " · start values printed by the catalog" : ""}` }));
+      srcNote(w.brand, w.source, w.page));
   }
   function turningDepthNote() {
     return h("section", { class: "card pad", "aria-labelledby": "doc-h", style: "display:flex;flex-direction:column;gap:6px" },
@@ -986,7 +1005,7 @@
     rerender = () => toolView(brand, code, q, alive);
     view.replaceChildren(h("p", { class: "loading", text: "Loading…" }));
     try {
-      const [tools, m, sp, win] = await Promise.all([
+      const [tools, m, sp0, win] = await Promise.all([
         api("search_tools", { q: code, max_results: 5 }), loadMaterial(wnr),
         api("tool_speeds", { p_code: code, p_wnr: wnr, p_brand: brand, max_rows: 400, p_hrc: hrc }),
         api("tool_feed_window", { p_code: code, p_brand: brand })]);
@@ -995,6 +1014,12 @@
       if (!t) { view.replaceChildren(h("div", { class: "error", text: `No tool ${code}.` })); return; }
       const mname = m ? matName(m).name : wnr;
       const w = win[0];
+      // every grade is its own tool (its own speed, feed and depth of cut): with more than one, ask which first
+      const grades = [...new Set([...(t.grades || []), ...sp0.map((r) => r.grade)])].filter(Boolean);
+      const grade = q.get("g") || (grades.length === 1 ? grades[0] : null);
+      const choosing = !grade && grades.length > 1;
+      const sp = grade ? sp0.filter((r) => r.grade === grade) : sp0;
+      const withGrade = (g) => { const n = new URLSearchParams(q); if (g) n.set("g", g); else n.delete("g"); return n; };
       const est = sp.some((r) => r.code_inferred);
       const milling = sp.some((r) => r.application === "MILLING");
       const target = engTarget(q);
@@ -1022,10 +1047,12 @@
         h("section", { class: "card tool-head", "aria-labelledby": "tool" },
           h("div", {},
             h("div", { class: "eyebrow", text: `${brandShort(t.brand)} · ${(t.applications || []).map((a) => APPS[a] || a).join(", ")}` }),
-            h("h1", { id: "tool", text: t.code }),
+            h("h1", { id: "tool", text: grade && !t.code.includes(grade) ? `${t.code} ${grade}` : t.code }),
             h("p", { class: "muted", style: "margin:0", text: t.product_family || "" }),
             h("dl", { class: "names" },
-              h("div", {}, h("dt", { text: "Sold in" }), h("dd", { style: "font-size:15px", text: (t.grades || []).join(", ") || "—" })),
+              grade ? h("div", {}, h("dt", { text: "Grade" }), h("dd", { style: "font-size:15px" }, h("span", { class: "mono", text: grade }),
+                  grades.length > 1 ? [" ", h("a", { href: "#/t/" + encodeURIComponent(brand) + "/" + encodeURIComponent(code) + "?" + withGrade(null), class: "small", text: `Change grade (${grades.length})` })] : null))
+                : h("div", {}, h("dt", { text: "Sold in" }), h("dd", { style: "font-size:15px", text: grades.join(", ") || "—" })),
               h("div", {}, h("dt", { text: "Diameter" }), h("dd", { text: t.dc_min_mm != null ? `${len(t.dc_min_mm)} ${lenUnit()}` : "—" })))),
           h("div", { class: "window" },
             h("span", { class: "label", text: "Catalog working window" }),
@@ -1034,15 +1061,41 @@
         h("section", { style: "display:flex;flex-direction:column;gap:10px;max-width:760px" },
           h("label", { for: "mat", class: "label", text: `Material: ${mname} (W.-Nr. ${wnr}) — change it` }), matInput, matList,
           conditionBar(m, hrc, (v) => { const n = new URLSearchParams(q); if (v) n.set("hrc", String(v)); else n.delete("hrc"); go(["t", brand, code], n); })),
-        h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px" },
+        choosing ? gradeChooser(brand, code, grades, sp0, mname, withGrade, w) : [h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px" },
           h("h2", { text: `Speeds and feeds in ${mname}` + condTitle(hrc) }), h("span", { class: "mono muted", text: `${rowsShown.length} rows` })),
         milling ? engagementPanel(target, setEng) : null,
         est ? h("p", { class: "note-est", text: estNote(t.brand, mname, wnr, sp) }) : null,
         sp.length ? h("div", { class: "card tablebox" }, toolTable(rowsShown, milling))
           : h("p", { class: "card empty", text: hrc
             ? (hrc >= 40 ? `No catalog speeds for this tool in ${mname} hardened to ${hrc} HRC: brands print hardened speeds mostly for CBN, ceramic and hard-milling grades.` : `No catalog speeds for this tool in ${mname}, ${condLabel(hrc)}.`)
-            : `No catalog speeds for this tool in ${mname}: the brand prints none for this tool family and material, or the tool isn't sold in a grade for it.` }));
+            : `No catalog speeds for this tool in ${mname}: the brand prints none for this tool family and material, or the tool isn't sold in a grade for it.` })]);
     } catch (err) { showError(view, err); }
+  }
+  // "Which grade?": one card per grade with its start speed and feed in the chosen material
+  function gradeChooser(brand, code, grades, rows, mname, withGrade, w) {
+    const info = grades.map((g) => {
+      const rs = rows.filter((r) => r.grade === g);
+      const vcs = rs.map((r) => r.vc_start_m_min).filter((x) => x != null).sort((a, b) => a - b);
+      const lo = Math.min(...rs.map((r) => r.fn_min_mm_rev ?? r.fn_mid_mm_rev).filter((x) => x != null));
+      const hi = Math.max(...rs.map((r) => r.fn_max_mm_rev ?? r.fn_mid_mm_rev).filter((x) => x != null));
+      return { g, n: rs.length, rec: rs.some((r) => r.recommendation === "recommended"), est: rs.length > 0 && rs.every((r) => r.code_inferred),
+        vc: vcs.length ? vcs[Math.floor(vcs.length / 2)] : null, lo: isFinite(lo) ? lo : null, hi: isFinite(hi) ? hi : null,
+        ft: (rs.find((r) => r.feed_type) || {}).feed_type || "fn" };
+    }).sort((a, b) => (b.n > 0) - (a.n > 0) || (a.est - b.est) || (b.rec - a.rec) || ((b.vc || 0) - (a.vc || 0)) || a.g.localeCompare(b.g));
+    return h("section", { "aria-labelledby": "pick-grade", style: "display:flex;flex-direction:column;gap:10px" },
+      h("h2", { id: "pick-grade", text: "Which grade?" }),
+      h("p", { class: "muted", style: "margin:0;max-width:880px", text: `${code} is sold in ${grades.length} grades. Each grade is its own insert with its own speed, feed and depth of cut: choose one to see them in ${mname}.` }),
+      h("div", { class: "bp-grid" }, info.map((x) => h("a", { class: "card bp-card bp-link" + (x.est ? " estimate" : ""), href: "#/t/" + encodeURIComponent(brand) + "/" + encodeURIComponent(code) + "?" + withGrade(x.g) },
+        h("div", { class: "bp-head" }, h("b", { class: "mono", text: code.includes(x.g) ? code : `${code} ${x.g}` }),
+          x.rec ? h("span", { class: "basis basis-cat", text: "Catalog first choice" }) : null, x.est ? h("span", { class: "est", text: "ESTIMATE" }) : null),
+        x.n ? h("dl", { class: "bp-facts" },
+            h("div", {}, h("dt", { text: `Start Vc · ${vcUnit()}` }), h("dd", { class: "mono", text: x.vc != null ? String(vc(x.vc)) : "—" })),
+            // the insert's catalog window where printed (the same for every grade), else the speed table's feeds
+            w ? h("div", {}, h("dt", { text: "Feed" }), h("dd", { class: "mono", text: fnRange(w.fn_min_mm_rev, w.fn_max_mm_rev, "fn") }))
+              : h("div", {}, h("dt", { text: "Feed" }), h("dd", { class: "mono", text: x.lo != null ? fnRange(x.lo, x.hi, x.ft) : "—" })),
+            w && w.ap_min_mm != null ? h("div", {}, h("dt", { text: `Depth of cut ap · ${lenUnit()}` }), h("dd", { class: "mono", text: `${len(w.ap_min_mm, 3)} – ${len(w.ap_max_mm, 3)}` })) : null)
+          : h("p", { class: "small muted", style: "margin:0", text: `No catalog speeds for this grade in ${mname}.` }),
+        h("span", { class: "bp-more", text: "Open speeds and feeds →" })))));
   }
   function toolTable(rows, milling) {
     return h("table", { class: "rtable rtable-tool" },
