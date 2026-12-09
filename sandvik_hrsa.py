@@ -174,10 +174,10 @@ CASES: List[Tuple] = [
      {"ap": 6, "hrc": 46, "note": "MRR 72 cm3/min"}),
     (81, GROOVE, "CoroCut 2", "C2I-G2N-0300 0004-GF", "GC1205", "ISM narrow grooving", 85, 0.09,
      {"ap": 3, "hrc": 46, "note": "MRR 22 cm3/min"}),
-    (81, GROOVE, "CoroCut 2", "C2I-G2N-0300 0004-TF", "GC1205", "ISM narrow grooving", 95, 0.1,
+    (81, GROOVE, "CoroCut 2", "C2I-G2N-0300 0004-TF", "GC1205", "ISM narrow grooving", 85, 0.1,
      {"ap": 3, "hrc": 46, "note": "MRR 25 cm3/min",
-      "misprint": "printed 95 m/min, fn 0.1 mm/rev (.0035 in/rev), MRR 25 cm3/min: 95 x 3 x 0.1 = 28.5, so one value "
-                  "is off (fn 0.09 or vc 85 would give 25; p83 runs this insert at 85 m/min, fn 0.1)"}),
+      "misprint": "printed 95 m/min (311 ft/min); the printed MRR 25 cm3/min fits 85 x 3 x 0.1 = 25.5 (95 would "
+                  "give 28.5), and p83 runs the TF insert at 85 m/min, fn 0.1, so 85 m/min is used"}),
     (81, GROOVE, "CoroCut 2", "C2I-F2N-0300-RM", "S205", "ISM narrow grooving, full radius", 95, 0.12,
      {"ap": 3, "hrc": 46, "note": "MRR 34 cm3/min"}),
     (82, GROOVE, "CoroCut 1-2", "L123H1-0200-RO", "S205", "ISM seal-fin grooves", 60, 0.4, {"ap": 0.3, "hrc": 46}),
