@@ -662,6 +662,13 @@
         app ? api("best_picks", { p_wnr: wnr, p_application: app, p_hrc: hrc }) : [],
         code ? api("best_inserts_for_code", { p_wnr: wnr, p_code: code, p_hrc: hrc }) : null]);
       if (!alive()) return;
+      // turning cards: example inserts (full code) and a feed where the catalog prints speeds only
+      let examples = [];
+      if (TURN_APPS.has(app) && picks.length) {
+        examples = await api("pick_inserts", { p_application: app, p_picks: picks.map((p) => ({ brand: p.brand, grade: p.grade, iso: p.iso_group })) }).catch(() => []);
+        if (!alive()) return;
+      }
+      fillPickFeeds(picks, examples, app, cut);
 
       const codeInput = h("input", { id: "code", type: "search", autocomplete: "off", placeholder: "CNMG 12 04 08, SEKN 1203 …", value: code });
       const filters = h("section", { class: "card filters", "aria-label": "Filters" },
@@ -698,7 +705,8 @@
             "aria-label": `Overall pick, ${brandShort(top.brand)} ${top.grade}: open speeds and feeds` },
           h("div", { class: "eyebrow", id: "tp", text: "Overall pick" }),
           h("div", { class: "tp-main" },
-            h("div", {}, h("div", { class: "small muted", text: brandShort(top.brand) }), h("div", { class: "tp-grade mono", text: top.grade })),
+            h("div", {}, h("div", { class: "small muted", text: brandShort(top.brand) }), h("div", { class: "tp-grade mono", text: top.grade }),
+              (top._examples || []).length ? h("div", { class: "mono", style: "margin-top:4px", text: top._examples.map((e) => e.label).join("  ·  ") }) : null),
             h("div", { class: "tp-vc" }, h("span", { class: "label", text: `Start Vc · ${vcUnit()}` }), h("b", { class: "mono", text: String(vc(top.vc_median_m_min)) }))),
           h("p", { class: "small muted", style: "margin:0", text: "The highest catalog starting speed among the brands' first picks, from brands that list this material themselves (estimates only if none do) and preferring catalog picks. Brands rate speeds on their own scales, so this is the fastest-rated start, not a measured best: check the brand cards below." }),
           h("span", { class: "small bp-more", "aria-hidden": "true", text: `Open ${brandShort(top.brand)} speeds and feeds${app === "MILLING" ? " (adjust ae / ap)" : ""} →` })) : null,
@@ -708,6 +716,66 @@
               h("p", { class: "muted", style: "margin:0", text: NO_TOOLS })))),
         h("p", { class: "small muted", style: "margin:0;max-width:880px", text: "Speeds are the median of the brand's catalog rows for that grade in this material (range: 10th–90th percentile). Chipbreakers are classed by the middle of their feed window: finishing under 0.2, medium under 0.4, roughing above (mm/rev); shown where the brand prints feed windows, mostly turning. Enter a shape and size to see each brand's exact inserts." }));
     } catch (err) { showError(view, err); }
+  }
+  const TURN_APPS = new Set(["GENERAL TURNING", "PARTING AND GROOVING", "THREAD TURNING", "BORING"]);
+  const ISO_FEED = { P: 1, K: 1, N: 1, M: 0.85, S: 0.7, H: 0.5 };
+  const median = (xs) => { const v = xs.filter((x) => x != null).sort((a, b) => a - b); return v.length ? (v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : null; };
+  const r3 = (x) => x == null ? null : Math.round(x * 1000) / 1000;
+  /* Feed for each pick (p._fnLo / _fnHi / _fnBasis) and its example inserts (p._examples), in this order:
+   *   1. the brand's catalog feeds for this material (best_picks fn_low / fn_high): no note;
+   *   2. the catalog feed windows of the grade's example inserts' chipbreakers (for the chosen cut);
+   *   3. thread turning: the feed is the thread pitch;
+   *   4. calculated: the median of the other brands' catalog feeds for this material and operation;
+   *   5. calculated: 0.2-0.6 x the example insert's corner radius, scaled for the ISO group.
+   * An example insert without a window of its own gets the card's feed, marked calculated. */
+  function fillPickFeeds(picks, examples, app, cut) {
+    const ex = new Map(examples.map((e) => [e.brand + "|" + e.grade, e.examples || []]));
+    const printed = picks.filter((p) => p.pick_rank === 1 && p.fn_low != null && p.fn_high != null && !p.estimated);
+    for (const p of picks) {
+      const all = ex.get(p.brand + "|" + p.grade) || [];
+      const shown = cut && all.some((e) => e.class === cut) ? all.filter((e) => e.class === cut) : all;
+      p._noCut = !!(cut && all.length && !all.some((e) => e.class === cut));
+      const win = shown.filter((e) => e.fn_min != null);
+      let lo = p.fn_low, hi = p.fn_high, basis = "";
+      if (lo == null && hi == null) {
+        if (win.length) {
+          lo = Math.min(...win.map((e) => e.fn_min)); hi = Math.max(...win.map((e) => e.fn_max));
+          basis = "catalog chipbreaker feed window";
+        } else if (app === "THREAD TURNING") {
+          basis = "pitch";
+        } else {
+          const others = printed.filter((x) => x.brand !== p.brand);
+          if (others.length >= 2) {
+            lo = r3(median(others.map((x) => x.fn_low))); hi = r3(median(others.map((x) => x.fn_high)));
+            basis = `calculated: median of ${others.length} other brands' catalog feeds for this material`;
+          } else {
+            const re = median(shown.map((e) => e.corner_radius_mm)) || 0.8, f = ISO_FEED[p.iso_group] || 1;
+            lo = r3(0.2 * re * f); hi = r3(0.6 * re * f);
+            basis = `calculated: 0.2–0.6 × corner radius ${re} mm${f !== 1 ? `, × ${f} for ISO ${p.iso_group}` : ""}`;
+          }
+        }
+      }
+      p._fnLo = lo; p._fnHi = hi; p._fnBasis = basis;
+      p._examples = shown.map((e) => Object.assign({}, e, e.fn_min != null ? { _calc: false }
+        : { fn_min: app === "THREAD TURNING" ? null : lo, fn_max: app === "THREAD TURNING" ? null : hi, _calc: basis.startsWith("calculated") }));
+    }
+  }
+  function feedNote(p) {
+    if (!p._fnBasis) return null;
+    if (p._fnBasis === "pitch") return null;
+    return h("div", { class: p._fnBasis.startsWith("calculated") ? "calc" : "small muted", title: p._fnBasis,
+      text: p._fnBasis.startsWith("calculated") ? "calculated" : "chipbreaker window" });
+  }
+  function exampleList(p, app) {
+    const ex = p._examples || [];
+    if (!ex.length) return null;
+    return h("div", { class: "bp-cbs" }, h("span", { class: "label", text: ex.length > 1 ? "Example inserts" : "Example insert" }),
+      p._noCut ? h("p", { class: "small muted", style: "margin:0", text: `No ${new URLSearchParams(location.hash.split("?")[1] || "").get("cut")} chipbreaker in ${p.grade}; its other chipbreakers:` }) : null,
+      h("ul", {}, ex.map((e) => h("li", {}, h("b", { class: "mono", text: e.label }),
+        h("span", { class: "muted", text: " " + [e.class || "",
+          app === "THREAD TURNING" ? "feed = thread pitch"
+            : e.fn_min != null ? `${fnRange(e.fn_min, e.fn_max, "fn")}${e._calc ? " (calculated)" : ""}` : "",
+          e.ap_min != null ? `ap ${len(e.ap_min, 2)}–${len(e.ap_max, 2)} ${lenUnit()}` : ""].filter(Boolean).join(" · ") })))));
   }
   function brandCard(brand, list, wnr, app, cut, hrc) {
     const p = list[0];
@@ -725,13 +793,15 @@
       h("dl", { class: "bp-facts" },
         p.vc_low_m_min != null && p.vc_high_m_min != null && p.vc_low_m_min !== p.vc_high_m_min
           ? h("div", {}, h("dt", { text: "Vc range" }), h("dd", { class: "mono", text: `${vc(p.vc_low_m_min)} – ${vc(p.vc_high_m_min)}` })) : null,
-        fnRange(p.fn_low, p.fn_high, ft) ? h("div", {}, h("dt", { text: "Feed" }), h("dd", { class: "mono", text: fnRange(p.fn_low, p.fn_high, ft) })) : null,
+        p._fnBasis === "pitch" ? h("div", {}, h("dt", { text: "Feed" }), h("dd", { class: "mono", text: "= thread pitch" }))
+          : fnRange(p._fnLo, p._fnHi, ft) ? h("div", {}, h("dt", { text: "Feed" }), h("dd", { class: "mono", text: fnRange(p._fnLo, p._fnHi, ft) }), feedNote(p)) : null,
         p.grade_fit_pct != null ? h("div", {}, h("dt", { text: "Grade fit" }), h("dd", { class: "mono", text: Math.round(p.grade_fit_pct) + "%" })) : null,
         p.inserts_n ? h("div", {}, h("dt", { text: "Sold in" }), h("dd", { text: `${nf(p.inserts_n)} ${p.inserts_n === 1 ? "insert" : "inserts"}` })) : null),
-      cbs.length ? h("div", { class: "bp-cbs" }, h("span", { class: "label", text: "Chipbreakers in this grade" }),
+      (p._examples || []).length ? exampleList(p, app) : cbs.length ? h("div", { class: "bp-cbs" }, h("span", { class: "label", text: "Chipbreakers in this grade" }),
         h("ul", {}, cbs.map((c) => h("li", {}, h("b", { class: "mono", text: c.geometry }),
           h("span", { class: "muted", text: ` ${c.class} · ${fnRange(c.fn_min, c.fn_max, "fn")}${c.ap_min != null ? ` · ap ${len(c.ap_min, 2)}–${len(c.ap_max, 2)} ${lenUnit()}` : ""}` }))))) 
         : (cut && (p.chipbreakers || []).length ? h("p", { class: "small muted", style: "margin:0", text: `No ${cut} chipbreaker with feed windows in ${p.grade}.` }) : null),
+      p._fnBasis && p._fnBasis.startsWith("calculated") ? h("p", { class: "small muted", style: "margin:0", text: `Feed ${p._fnBasis.replace("calculated: ", "calculated from the ")}: ${brandShort(brand)} prints speeds for this grade without feeds.` }) : null,
       list.length > 1 ? h("p", { class: "small", style: "margin:0" }, h("span", { class: "muted", text: "Also: " }),
         list.slice(1).map((x, i) => [i ? ", " : "", h("b", { class: "mono", text: x.grade }),
           h("span", { class: "muted", text: ` (${x.vc_median_m_min != null ? vc(x.vc_median_m_min) : "—"}${x.basis.startsWith("catalog") ? ", catalog" : ""})` })]).flat()) : null,
