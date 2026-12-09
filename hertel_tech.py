@@ -34,6 +34,7 @@ from cncpal_common import CUTTING_DATA_DEFAULTS, CUTTING_DATA_KEY
 from hertel_catalog import BRAND
 
 SFM = 3.28084
+ISO = set("PMKNSH")
 NUM = r"(\d*\.?\d+)"
 RANGE_RE = re.compile(rf"^{NUM}\s*[-–]\s*{NUM}$")
 
@@ -196,7 +197,7 @@ def parse_notch(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]
         if not treatment and not hb:
             continue                      # an empty spacer row (heat-resistant alloys)
         iso, cls = g.text(iso_x, y), g.text(cls_x, y)
-        if iso not in "PMKNSH" or not iso or not cls:
+        if iso not in ISO or not cls:
             warnings.append(f"{where}: row '{treatment}' at y={y:.0f}: ISO group '{iso}', class '{cls}'; skipped")
             continue
         code, hardness = _code(cls, treatment), _hardness(hb)
@@ -233,7 +234,7 @@ def parse_turning(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str
         y = (cell.y0 + cell.y1) / 2
         treatment = " ".join(g.lines(cell))
         iso, cls = g.text(_cx(group), y), g.text(_cx(group) + 50, y)
-        if not treatment or iso not in "PMKNSH" or not iso:
+        if not treatment or iso not in ISO:
             continue
         code, hardness = _code(cls, treatment), _hardness(g.text(_cx(hb), y))
         for gw in grades:
@@ -281,8 +282,9 @@ def parse_hmd(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
     for w in words:
         if w[4] in ("?", "✓", "✔") and w[1] > vc[3]:
             gname = min(grades, key=lambda k: abs(grades[k] - _cx(w)))
-            iso_cell = g.at(iso_x, (w[1] + w[3]) / 2)
-            ticks.setdefault(g.text(iso_x, (w[1] + w[3]) / 2), set()).add(gname) if iso_cell else None
+            iso = g.text(iso_x, (w[1] + w[3]) / 2)
+            if abs(grades[gname] - _cx(w)) < 15 and iso in ISO:
+                ticks.setdefault(iso, set()).add(gname)
     rows, warnings = [], []
     cells = [c for c in g.column(_cx(vc)) if g.lines(c)]
     by_class: Dict[Tuple[float, float], List] = {}
