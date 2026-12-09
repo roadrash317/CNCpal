@@ -108,6 +108,8 @@ def parse_group_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
             anchors = sorted((w for w in words if w[4] == "Number"), key=lambda w: w[0])
             if not anchors or "Material" not in {w[4] for w in words}:
                 continue
+            if "INGERSOLL ISO MATERIAL GROUPS" in page.get_text():
+                continue          # p668: the group definitions themselves, no speeds
             where = f"page {page.number + 1}"
             lines = _words_lines(words)
             for k, a in enumerate(anchors):
@@ -556,6 +558,8 @@ def parse_named_tables(path: str, source: str) -> Tuple[List[Dict], List[str]]:
                         mtext = min(lines, key=lambda ln: abs(ln[0] - cy))[1] if split else mtext0
                         # a hardness range printed close to the name ("Mild 1018-1045 125-425"), stray commas
                         mtext = re.sub(r"\s+\d{2,3}-\d{3}$", "", mtext).strip(" ,")
+                        if re.match(r"Recommended[\s/]*Starting Ranges", f"{block} {mtext}".strip()) or re.match(r"Recommended[\s/]*Starting Ranges", mtext):
+                            continue          # p376: the note under the table, not a material
                         key = classify(block, mtext)
                         if not key:
                             warnings.append(f"{where}: '{block} / {mtext}' not a known material class; skipped")

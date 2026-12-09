@@ -15,6 +15,7 @@ No LLM and no API cost: tables are read directly from the PDF text (see sandvik_
 Download catalogs from https://www.sandvik.coromant.com/en-us/downloads (Ordering information).
 """
 import collections
+import re
 import sys
 
 from cncpal_common import CUTTING_DATA_KEY, INSERTS_KEY, check_cutting_row, get_supabase, upsert_rows
@@ -56,6 +57,11 @@ def main() -> None:
               f"({len(sold)} taps in the inserts table)")
     cutting += solid
     warnings += solid_warnings
+    # the general reader flags pages it can't lay out; drop that where the drilling / solid-tool readers
+    # took the page, or the left page of its spread (C-2900-25 p276/277, CoroDrill 860)
+    covered = {r["page"] for r in drilling + solid}
+    warnings = [w for w in warnings if not ((m := re.match(r"page (\d+): cutting-speed table in an unrecognised layout", w))
+                                            and {int(m[1]), int(m[1]) - 1} & covered)]
     for w in warnings:
         print(f"⚠️ {w}")
     bad = [r for r in cutting if check_cutting_row(r)]

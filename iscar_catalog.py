@@ -25,8 +25,8 @@ import pymupdf
 from iscar_materials import BRAND
 from sandvik_catalog import _cx, _lines
 
-GRADE_RE = re.compile(r"^(?:IC|IB|ID|IN|IS|IK)\d{1,4}[A-Z]{0,2}/?$")
-_G = r"(?:(?:IC|IB|ID|IN|IS|IK)\d{1,4}[A-Z]{0,2}|\d{2,4}[A-Z]{0,2})"
+GRADE_RE = re.compile(r"^(?:IC|IB|ID|IN|IS|IK|DT)\d{1,4}[A-Z]{0,2}/?$")
+_G = r"(?:(?:IC|IB|ID|IN|IS|IK|DT)\d{1,4}[A-Z]{0,2}|\d{2,4}[A-Z]{0,2})"
 PART_RE = re.compile(rf"^{_G}(?:/{_G})*/?$")      # "IC808/", "908", "IC808/1008", "IC228/328/528"
 VC_RANGE_RE = re.compile(r"^(\d{2,4})-(\d{2,4})$")
 FZ_RANGE_RE = re.compile(r"^(\d?\.\d+)-(\d?\.\d+)$")
@@ -422,13 +422,22 @@ def parse_iscar(path: str, source: str, default_app: str) -> Tuple[List[Dict], L
             if tap_guide(text) or (prev is not None and tap_guide(prev.get_text()) and "SFM" not in text):
                 prev = page           # tap guide (one page or a spread): iscar_tapping reads these
                 continue
+            if re.search(r"Cutting speed:\s*Vc\s*\(m/min\)\s*for\s+IC", text, re.I):
+                prev = page           # multi-function tools (XCMT-MF, PICCO-MF): iscar_guides reads these
+                continue
             if "Threading Endmills" in text and "Cutting Diameter" in text:
                 prev = page           # speed + feed per cutting diameter: iscar_endmills reads these
                 continue
             if sum(1 for w in ws if VC_RANGE_RE.match(w)) >= 10 and sum(1 for w in ws if PART_RE.match(w)) >= 1:
                 r, w = parse_speed_table_page(page, prev, source, default_app)
-                if not r and re.search(r"Carbide\s+grade|grade\s+Carbide", page.get_text(), re.I):
-                    r, w = parse_row_grade_page(page, source, default_app)
+                if re.search(r"Carbide\s+grade|grade\s+Carbide", page.get_text(), re.I):
+                    # grade per row ("Carbide grade" column): read that way unless the column reading found more
+                    # (p602: the column reading takes the title as a grade and finds 9 rows of 63)
+                    r_, w_ = parse_row_grade_page(page, source, default_app)
+                    if len(r_) > len(r):
+                        r, w = r_, w_
+                if not r and not re.search(r"m/min|\bV[cC]\b|[Ss]peed|SFM", text):
+                    w = [x for x in w if "without grade names" not in x]     # no speeds named: "K DFN 30-40" seat codes (p106), W.-Nr. lists
                 rows += r
                 warnings += w
             prev = page

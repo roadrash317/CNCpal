@@ -35,6 +35,13 @@ MC_RE = re.compile(r"^[PMKNSHO]\d+\.\d+\.[A-Z]\.[A-Z]{2}(?:\.\d)?$")
 MC_FIXES = {"P.1..Z.AN": "P1.1.Z.HT"}
 CMC_RE = re.compile(r"^\d{2}\.\d{1,3}(?:/\d{2}\.\d{1,3})?$")
 FEED_CODE_RE = re.compile(r"^[A-Z]\d{2}$")
+# Feed codes a speed table uses that the page's feed table doesn't print (Dura p4 F09 for aluminium and
+# copper at ae 0.1 x DC; C-2900-25 p190 K08 for nickel superalloys), with the stand-in chosen with the user
+MISSING_FEED_CODES = {
+    "F09": ("F03", "the feed the same aluminium rows get for the ae 1.0 and 0.5 x DC cuts; at ae 0.1 x DC "
+                   "the real feed is probably higher"),
+    "K08": ("K07", "the lowest feeds in the table, used for titanium and hardened steel"),
+}
 NUM_RE = re.compile(r"^\d*\.?\d+$")
 GRADE_NOTE = "the table prints no grade; the tool family is used as the grade"
 
@@ -227,6 +234,14 @@ def parse_milling_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                 vc_lo, _, vc_hi = vc_word.partition("-")
                 vc = None if vc_hi else float(vc_lo)
                 vc_range = (float(vc_lo), float(vc_hi)) if vc_hi else (None, None)
+                stand_in = {}
+                if code != "-" and code not in feeds and code in MISSING_FEED_CODES and MISSING_FEED_CODES[code][0] in feeds:
+                    # a code the speed table uses but the feed table never prints: a stand-in chosen with the
+                    # user, kept as an estimate
+                    sub, why = MISSING_FEED_CODES[code]
+                    stand_in = {"feed_estimate": f"feed code {code} is not printed in the catalog's feed table; "
+                                                 f"{sub} used as a stand-in ({why})"}
+                    code = sub
                 if code != "-" and code not in feeds:
                     warnings.append(f"{where}: feed code {code} has no feed table; {mat['mc']} skipped")
                     continue
@@ -250,7 +265,7 @@ def parse_milling_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                                           if dc is not None else "fz = feed per tooth (mm), all diameters"}
                                          | ({"feed_code": code} if code != "-" else {})
                                          | ({"tool_line": kind} if kind else {})
-                                         | ({"adjustments": notes} if notes else {}) | eng_note,
+                                         | ({"adjustments": notes} if notes else {}) | eng_note | stand_in,
                             "source": source, "page": page.number + 1,
                         })
     return rows, warnings

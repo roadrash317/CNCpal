@@ -25,6 +25,10 @@ NUM = r"\d+(?:,\d+)?"
 GRADE_RE = re.compile(r"^(?:K[A-Z]{0,4}\d{1,4}[A-Z]{0,2}\d*|W[PUSKM]\d+\w*|THM\w*|SP\d{4})$")   # Kennametal K..; WIDIA WP/WU/WS/WK/WM..
 # grades printed only inside a logo image above the speed column (read from the page): (page, first word of
 # the product) -> grade. Vol. 2 p987: the CFRP routers' "beyond KCN05" badge
+# misprinted material-group numbers: page -> ((previous row's number, printed number), the true number).
+# p881 side milling (A): P rows 0-5 then "4", which is P6 (the slotting table above prints P6 with the
+# same speed ratio)
+ROW_MISPRINTS = {881: ((5, 4), 6)}
 GRADE_IN_IMAGE = {(987, "Compression-Style"): "KCN05", (987, "Down-Cut"): "KCN05", (987, "Bur-Style"): "KCN05"}
 COATINGS = ("Uncoated", "TiAlN", "AlTiN", "TiCN", "TiN", "ZrN", "AlCrN")
 
@@ -64,14 +68,53 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
     if split[0]:
         return split          # tables read under their own header and product line (warnings for any that weren't)
     first = _parse_endmill_table(page, source, lines, None)
-    return first if first[0] else split
+    if len(first[0]) and not split[1]:
+        return first
+    # tables with no product line of their own (WIDIA p504 ALUFLASH: 2- and 3-flute tables under one
+    # page title): read each under the page title; a table printed twice with the same values is one table
+    # A table takes the nearest "... • ..." title line above it (WIDIA p534: 7N01 x3, then 7N21) and the
+    # cut named at the end of its feed heading ("Recommended feed per tooth ... (A) – chamfering")
+    page_title = _title(lines)
+    out, warnings, seen = [], [], {}
+    for k, h in enumerate(heads):
+        lo = min(i for i in range(heads[k - 1] + 1 if k else 0, h + 1) if lines[h][0] - lines[i][0] < 80)
+        part = lines[lo:heads[k + 1]] if k + 1 < len(heads) else lines[lo:]
+        t = max((i for i in range(h) if lines[i][0] > 50 and "•" in " ".join(w[4] for w in lines[i][1])), default=None)
+        title = page_title
+        if t is not None:
+            title = (page_title[0], " ".join(p.strip() for p in _printable(" ".join(w[4] for w in lines[t][1])
+                                                                           .replace("®", "").replace("™", "")).split("•") if p.strip()))
+        cut = next((m.group(1).lower() for y, ws in lines[lo:h] if lines[h][0] - y < 60
+                    for m in [re.search(r"(?:[–—-]|\(fz\))\s*((?:semi-)?finishing|roughing|chamfering)\s*$",
+                                       " ".join(w[4] for w in ws).replace("ﬁ ", "fi").replace("ﬁ", "fi"), re.I)] if m), "")
+        if out and any(w[4] == "SFM" for y, ws in part if y < lines[h][0] for w in ws):
+            continue          # the inch reprint of the metric table above it (WIDIA p533: SFM and IPT)
+        r, w = _parse_endmill_table(page, source, part, title)
+        warnings += w
+        for row in r:
+            if cut and cut not in row["operation"]:
+                row["operation"] = "; ".join(x for x in (cut, row["operation"]) if x)
+            key = (row["grade"], row["tool_family"], row["material_code"], row["operation"], row["dc_min_mm"], row["feed_type"])
+            vals = (row["fn_mid_mm_rev"], row["vc_at_fn_min_m_min"], row["vc_at_fn_max_m_min"])
+            if key in seen:
+                if seen[key] != vals:
+                    warnings.append(f"page {page.number + 1} ({title[1]}): table {k + 1} differs from an earlier "
+                                    f"table with no title of its own; left out")
+                    break
+                continue
+            seen[key] = vals
+            out.append(row)
+    return (out, warnings) if out else split
 
 
 def _split_endmill_tables(page: pymupdf.Page, source: str, lines, heads) -> Tuple[List[Dict], List[str]]:
     starts = []
     for h in heads:
-        t = max((i for i in range(h) if 50 < lines[i][0] and "•" in " ".join(w[4] for w in lines[i][1])
-                 and lines[h][0] - lines[i][0] < 200), default=None)
+        # a "... • ..." product line, or a bulleted series line ("■ F1AA...WS—WM", the bullet extracting
+        # as a control character; vol. 2 p980/981)
+        t = max((i for i in range(h) if 50 < lines[i][0] and lines[h][0] - lines[i][0] < 200
+                 and ("•" in " ".join(w[4] for w in lines[i][1]) or lines[i][1][0][4] in ("\x03", "■"))),
+                default=None)
         if t is None:
             return [], [f"page {page.number + 1}: {len(heads)} end mill tables but no product line above one; skipped"]
         starts.append(t)
@@ -79,7 +122,8 @@ def _split_endmill_tables(page: pymupdf.Page, source: str, lines, heads) -> Tupl
     series, _ = _title(lines)
     for k, t in enumerate(starts):
         part = lines[t:starts[k + 1]] if k + 1 < len(starts) else lines[t:]
-        prod = " ".join(p.strip() for p in _printable(" ".join(w[4] for w in lines[t][1]).replace("®", "").replace("™", "")).split("•") if p.strip())
+        prod = " ".join(p.strip() for p in _printable(" ".join(w[4] for w in lines[t][1] if w[4] not in ("\x03", "■"))
+                                                      .replace("®", "").replace("™", "")).split("•") if p.strip())
         r, w = _parse_endmill_table(page, source, part, (series, prod))
         out, warnings = out + r, warnings + w
     return out, warnings
@@ -99,7 +143,11 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
     if len(starts) != len(mins):
         starts = []
     mm_x = next(w[2] for w in hws if w[4] == "mm")
-    diams = [(_cx(w), num(w[4])) for w in hws if w[0] > mm_x and re.fullmatch(NUM, w[4])]
+    # WIDIA p525 75N2 TiAlN-LT1: a "Metric" table printed in SFM and inch per tooth (IPT), the metric
+    # diameters written with a point
+    inch = any(w[4] == "SFM" for y, ws in lines[:hi] if hy - 80 < y < hy for w in ws)
+    diam_re = r"\d+(?:[.,]\d+)?" if inch else NUM
+    diams = [(_cx(w), num(w[4])) for w in hws if w[0] > mm_x and re.fullmatch(diam_re, w[4])]
     if not mins or len(mins) != len(maxs) or not diams:
         return [], [f"{where}: end mill table header not recognised; skipped"]
     vc_cols = [((a[0] + b[2]) / 2, a[0] - 8, b[2] + 8) for a, b in zip(mins, maxs)]
@@ -114,6 +162,8 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
                 continue
             if GRADE_RE.match(w[4]) or w[4] in COATINGS:     # general-purpose end mills are sold by coating
                 grades[k] = w[4]
+            elif w[4] == "UNCOATED":                          # WIDIA ALUFLASH p504
+                grades[k] = "Uncoated"
             elif "/" in w[4] and GRADE_RE.match(w[4].split("/")[0]):     # "WP15PE/TiAIN": grade / coating
                 grades[k] = w[4].split("/")[0]
             elif w[4] in ("short", "medium", "long", "extra-long", "standard", "stub"):
@@ -137,16 +187,26 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
     rows = []
     letters = []   # (y, letter) of the centred ISO letters
     for y, ws in lines[hi + 1:]:
-        texts = ["fz" if w[4] == "Fz" else w[4] for w in ws]
+        texts = ["fz" if w[4] in ("Fz", "IPT") else w[4] for w in ws]
         if texts and texts[0] in ("NOTE:",) or y > 780:
             break
         for w in ws:
             if len(w[4]) == 1 and w[4] in "PMKNSHC" and 20 < w[0] < 66:
                 letters.append((y, w[4]))
-        nw = next((w for w in ws if 60 < w[0] < 92 and re.fullmatch(r"\d", w[4])), None)     # right-hand pages sit further right
+        # right-hand pages sit further right; a digit followed by "x" is the ap engagement ("1 x D")
+        nw = next((w for i, w in enumerate(ws) if 60 < w[0] < 92 and re.fullmatch(r"\d", w[4])
+                   and not (i + 1 < len(ws) and ws[i + 1][4] == "x")), None)
+        if not nw and "fz" in texts:
+            # the number extracted as a line of its own a few points off the row (WIDIA p526 75N5 P3)
+            nw = next((l[0] for ly, l in lines if len(l) == 1 and abs(ly - y) < 5 and 60 < l[0][0] < 92
+                       and re.fullmatch(r"\d", l[0][4])), None)
         if not nw or "fz" not in texts:
             continue
-        rows.append((y, int(nw[4]), ws))
+        n = int(nw[4])
+        fix = ROW_MISPRINTS.get(page.number + 1)
+        if fix and rows and (rows[-1][1], n) == fix[0]:
+            n = fix[1]
+        rows.append((y, n, ws))
     if not rows:
         return [], [f"{where} ({product}): no material rows found; skipped"]
     # split into letter blocks where the numbering restarts, then match each block to the letter in its span
@@ -168,17 +228,21 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
         for y, n, ws in block:
             # WavCut p543 numbers M1 M2 S3 S4 straight on: a block can hold two letters, each centred on its rows
             letter = min(span, key=lambda t: abs(t[0] - y))[1]
-            texts = ["fz" if w[4] == "Fz" else w[4] for w in ws]
+            texts = ["fz" if w[4] in ("Fz", "IPT") else w[4] for w in ws]
             k = texts.index("fz")
             ap_max = bool(re.search(r"\bap1? max\b", " ".join(texts[:k]), re.I))     # "ap max, 0,4 x D": full flute length, only ae given
-            fz_words = [w for w in ws[k + 1:] if re.fullmatch(NUM, w[4])]
+            # "0.,104" (WIDIA p526 75N5 P3): a doubled separator
+            fz_words = [w[:4] + (w[4].replace(",,", ",").replace(".,", ","),) + tuple(w[5:]) for w in ws[k + 1:]]
+            fz_words = [w for w in fz_words if re.fullmatch(r"\d*[.,]\d+" if inch else NUM, w[4])]
             if len(fz_words) != len(diams):
                 return [], [f"{where} ({product}): row {letter}{n} has {len(fz_words)} fz values for {len(diams)} diameters; skipped"]
             # engagement: "<num> x D" occurrences, in order: side ap, side ae, slot ap
             eng, j = [], 0
             while j < k:
-                if j + 2 < k and re.fullmatch(NUM, texts[j]) and texts[j + 1] == "x" and texts[j + 2].startswith("D"):
-                    eng.append(num(texts[j]))
+                # "0.4 x D" (p881 P6) is the same misprinted with a point
+                if j + 2 < k and re.fullmatch(r"\d+(?:[.,]\d+)?", texts[j]) and texts[j + 1] == "x" \
+                        and texts[j + 2].startswith("D"):
+                    eng.append(num(texts[j].replace(".", ",")))
                     j += 3
                 else:
                     j += 1
@@ -219,6 +283,10 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
                 if sp == "n/a":
                     continue
                 vmin, vmax, vstart = sp
+                printed = {}
+                if inch:
+                    printed = {"sfm": [vmin, vstart, vmax]}
+                    vmin, vmax, vstart = (round(v / 3.28084, 1) if v is not None else None for v in (vmin, vmax, vstart))
                 for (dx, d), fw in zip(diams, fz_words):
                     out.append({
                         "brand": BRAND, "grade": grades[c], "catalog_number": "",
@@ -226,12 +294,14 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
                         "iso_group": letter, "material_code": f"{letter}{n}", "cmc_no": "", "material": f"Kennametal {letter}{n}",
                         "hardness": "", "hardness_hb": None, "application": "MILLING",
                         "feed_type": "fn" if per_rev else "fz", "values_paired": False, "dc_min_mm": d, "dc_max_mm": d,
-                        "fn_min_mm_rev": None, "fn_mid_mm_rev": num(fw[4]), "fn_max_mm_rev": None,
+                        "fn_min_mm_rev": None, "fn_max_mm_rev": None,
+                        "fn_mid_mm_rev": round(num(fw[4]) * 25.4, 4) if inch else num(fw[4]),
                         "vc_at_fn_min_m_min": vmin, "vc_at_fn_mid_m_min": vstart, "vc_at_fn_max_m_min": vmax,
                         "modifiers": {"ap_side_xD": eng[0] if len(eng) > 0 else None, "ae_side_xD": eng[1] if len(eng) > 1 else None,
                                       "ap_slot_xD": eng[2] if len(eng) > 2 else None,
                                       "slotting": slot_note or None, "series": series,
-                                      "note": "lower speed for roughing / harder material in the group, higher for finishing"},
+                                      "note": "lower speed for roughing / harder material in the group, higher for finishing"}
+                                     | ({"printed_inch": printed | {"ipt": num(fw[4])}} if inch else {}),
                         "source": source, "page": page.number + 1,
                     })
     return out, []
@@ -587,7 +657,17 @@ def _solid_drill_table(page: pymupdf.Page, source: str, lines) -> Tuple[List[Dic
                     if abs(heads[h] - _cx(w)) > 16 or h in vc:
                         return [], [f"{where} ({product}): row {letter}{n} speed outside the columns; skipped"]
                     vc[h] = num(w[4])
-            feeds = [w for w in ws[k + 1:] if FEED_RANGE_RE.match(w[4]) or w[4] in ("-", "–")]
+            tail: List = []
+            for w in ws[k + 1:]:
+                # "0,15" "–0,25" (p229 P5) or "0,29–" "0,38" (p243 K1) extracted as two words: one range
+                if tail and w[0] - tail[-1][2] < 8 and (
+                        re.fullmatch(r"[–-]\d+[.,]\d+", w[4]) and re.fullmatch(r"\d+[.,]\d+", tail[-1][4])
+                        or re.fullmatch(r"\d+[.,]\d+", w[4]) and re.fullmatch(r"\d+[.,]\d+[–-]", tail[-1][4])):
+                    tail[-1] = (tail[-1][0], tail[-1][1], w[2], w[3],
+                                tail[-1][4].rstrip("–-") + "-" + w[4].lstrip("–-"))
+                else:
+                    tail.append(w)
+            feeds = [w for w in tail if FEED_RANGE_RE.match(w[4]) or w[4] in ("-", "–")]
             if len(vc) != 3 or len(feeds) != len(diams):
                 return [], [f"{where} ({product}): row {letter}{n} has {len(vc)} speeds / {len(feeds)} feeds "
                                     f"for {len(diams)} diameters; skipped"]

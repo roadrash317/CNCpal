@@ -164,6 +164,8 @@ def _page_label(page: pymupdf.Page) -> str:
 
 def parse_starting_speeds_table_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
     where = f"page {page.number + 1}"
+    if "How to Navigate" in page.get_text():
+        return [], []        # vol. 2 p1103: a sample table in the catalog guide; the speeds are on X22-X37
     lines = _body_lines(page)
     chapter = _chapter(page)
     if chapter not in CHAPTER_APPLICATION:

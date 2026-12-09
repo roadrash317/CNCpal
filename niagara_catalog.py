@@ -52,10 +52,16 @@ RPM_TOL = 0.06
 
 
 # Tables whose printed rpm is right and whose printed sf/min is not (checked by hand): (pdf page, tool prefix)
-TRUST_RPM = {(133, "S545")}
+TRUST_RPM = {(133, "S545"), (78, "SB638")}     # p78: ball-nose copy finishing, rpm 1.5-2x under the sf/min at small diameters
+
+# A block whose SMG label repeats an earlier block's on the page, with other values: (pdf page, tool prefix,
+# printed SMGs) -> the SMGs it stands for (S545 p133: the second "E 12-13" block is ductile iron, E 14-15)
+SMG_MISPRINTS = {(133, "S545", (12, 13)): (14, 15)}
+
 
 def _diameter(t: str, unit: str) -> Optional[float]:
     """Header cell -> mm: '3', '12.5' (metric) or '1/8', '1-1/4', '1' (inch)."""
+    t = re.sub(r"/{2,}", "/", t)        # "1//4" (Navigator p78, SB638): a doubled slash
     try:
         if unit == "METRIC":
             return float(t)
@@ -86,6 +92,11 @@ class _OpMatcher:
 
 
 OP_RE = _OpMatcher()
+
+
+def _is_fz(t: str) -> bool:
+    """The fz label: "fz", or "fz(in)" in one word (MZN410R p153)."""
+    return t == "fz" or t.lower().startswith("fz(")
 
 
 def _is_n_line(ws) -> bool:
@@ -130,7 +141,9 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
         parts = [p.strip() for p in re.split(r"\s+-\s+", head)]
         tools = parts[0].rstrip(",")
         if tools.upper().startswith("THREAD MILLS"):
-            warnings.append(f"{where}: thread mill table (different layout); skipped")
+            r, w = _parse_thread_mills(page, title, series, source)
+            rows += r
+            warnings += w
             continue
         title_ops = [p.lower() for p in parts[1:] if OP_RE.match(p.upper()) and "START VALUES" not in p.upper()]
         if not title_ops:
@@ -159,8 +172,10 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             # SCS738R p82: the diameters (1/4 ... 3/4) sit on their own line just under "GROUP", above the rpm
             g_line = next(((y, ws) for y, ws in band if y < nlines[0][0] and any(w[4] in ("SMG", "GROUP") for w in ws)), None)
             below = next(((y, ws) for y, ws in band if g_line and g_line[0] < y < min(g_line[0] + 12, nlines[0][0])
-                          and sum(1 for w in ws if w[0] > label_x + 20) >= 2
-                          and all(w[0] > label_x + 20 for w in ws)), None)
+                          and sum(1 for w in ws if w[0] > label_x + 20 and "/" in w[4] or re.fullmatch(r"\d+(?:\.\d+)?", w[4])
+                                  and w[0] > label_x + 20) >= 2), None)
+            # (DIAEPB p191: the diameters share their line with the "(max)" and "(sf / min)" labels; _cols
+            # reads only the words right of the rpm label)
             if below is not None:
                 hdr = (below[0], list(g_line[1]) + list(below[1]))
         if hdr is None:
@@ -203,6 +218,8 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                     out[k] = float(w[4])
             return out
 
+        composite_group = ""
+        seen_smgs = set()
         for b, (ny, nws) in enumerate(nlines):
             nxt = nlines[b + 1][0] if b + 1 < len(nlines) else end
             prev = nlines[b - 1][0] if b else hdr[0]
@@ -211,12 +228,15 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             block = [(y, ws) for y, ws in band if max(prev + 12, ny - 6) <= y < nxt - 6]
             if any(w[4] in ("Feed/tooth", "RPM") for y, ws in block for w in ws):
                 continue        # the page legend ("fz [in] = Feed/tooth, vf [in/min] = Feed rate"), not a row
-            fz_ws = next((ws for y, ws in block if any(w[4] == "fz" for w in ws)), None)
+            fz_ws = next((ws for y, ws in block if any(_is_fz(w[4]) for w in ws)), None)
             vf_ws = next((ws for y, ws in block if any(w[4] == "vf" for w in ws)), None)
             if fz_ws is None or vf_ws is None:
                 warnings.append(f"{where}: {tools}: block at y={ny:.0f} without fz / vf lines; skipped")
                 continue
             vf_y = next(y for y, ws in block if ws is vf_ws)
+            # high-feed cutters add a "max (ap)" line under vf: the largest depth of cut per diameter (p153)
+            amax_ws = next((ws for y, ws in band if vf_y < y < nxt - 6 and any(w[4] == "max" for w in ws)
+                            and any(w[4].startswith("(ap") for w in ws)), None)
             # the speed range is on the vf line or on a line just under it
             range_ws = vf_ws + [w for y, ws in block if vf_y < y <= vf_y + 12 for w in ws]
             block = [(y, ws) for y, ws in block if y <= vf_y + 1]
@@ -238,12 +258,28 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             # diamond-coated tools name the material instead ("GRAPHITE", "PLASTIC (SOFT)", "CFRP")
             named = " ".join(w[4] for w in left if w[0] < first_num_x - 8 and len(w[4]) > 1
                              and re.fullmatch(r"\(?[A-Z][A-Z/&-]*\)?", w[4]))
+            # the vertical THERMOPLAST / THERMOSET label spans a CFRP and a GRP row but reads with the first:
+            # carry it down to the composite rows under it (p191)
+            q = re.search(r"\bTHERMO(?:PLAST|SET)\b", named)
+            if q:
+                composite_group = q.group(0)
+            elif named in ("CFRP", "GRP") and composite_group:
+                named = f"{named} {composite_group}"
             if not smgs and named and nominal is not None:
                 smgs = [named]
             if not smgs or nominal is None:
                 warnings.append(f"{where}: {tools}: SMG or speed not read at y={ny:.0f}; skipped")
                 continue
+            smg_fix = {}
+            fix = next((v for (p_, t_, sm), v in SMG_MISPRINTS.items()
+                        if p_ == page.number + 1 and tools.startswith(t_) and sm == tuple(smgs)), None)
+            if fix and tuple(smgs) in seen_smgs:
+                smg_fix = {"misprint": f"second block printed as SMG {smgs[0]}-{smgs[-1]}; read as "
+                                       f"SMG {fix[0]}-{fix[-1]}, which the table otherwise lacks (checked by hand)"}
+                smgs = list(fix)
+            seen_smgs.add(tuple(smgs))
             rpm, fz = cells(nws), cells(fz_ws)
+            amax = cells(amax_ws) if amax_ws else [None] * len(cols)
             # inch or metric header: the reading that makes the printed rpm agree with the speed
             if not unit:
                 def fits(mm_of):
@@ -300,12 +336,136 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                                       "printed_inch": {"vc_sfm": [lo, nominal, hi], "fz_in": fz[k], "diameter": printed},
                                       "material_group_note": "Niagara uses Seco's older numeric material groups "
                                                              "(SMG 1-22), not today's P1, M1 ... codes"}
-                                     | rpm_note
+                                     | rpm_note | smg_fix
                                      | ({"coolant": ", ".join(COOLANT[c] for c in coolant.split("/"))} if coolant else {})
                                      | ({"smg_printed": sub.group(1)} if sub else {})
-                                     | ({"ap_x_dc": float(ap)} if ap else {}) | ({"ae_x_dc": float(ae)} if ae else {}),
+                                     | ({"ap_x_dc": float(ap)} if ap else {}) | ({"ae_x_dc": float(ae)} if ae else {})
+                                     | ({"ap_max_in": amax[k], "ap_max_mm": round(amax[k] * 25.4, 3)} if amax[k] else {}),
                         "source": source, "page": page.number + 1,
                     })
+    return _fix_fz_misprints(rows, warnings, where), warnings
+
+
+# Tools whose SMG 5-6 feeds are printed 10x too high (CM260 / CM290 p237, CM460 / CM490 p239 of the
+# Navigator: 0.00240" for 0.00024"), checked by hand
+DECIMAL_SLIP = {("CM260", 5), ("CM260", 6), ("CM460", 5), ("CM460", 6)}
+
+
+def _fix_fz_misprints(rows: List[Dict], warnings: List[str], where: str) -> List[Dict]:
+    """A feed far above the rest of its table column (> 5x the median at that diameter) is a misprint:
+    SMG 19 rows in the "M" tables (printed ~ 0.003-0.0045 x Dc, ~25x the other groups) take the SMG 20
+    feed of the same column (same speed and engagement); the DECIMAL_SLIP rows are divided by 10."""
+    cols: Dict[tuple, List[Dict]] = {}
+    for r in rows:
+        cols.setdefault((r["grade"], r["operation"], r["dc_min_mm"]), []).append(r)
+    for (tools, op, dc), rs in cols.items():
+        fz = sorted(r["fn_mid_mm_rev"] for r in rs)
+        med = fz[len(fz) // 2]
+        for r in rs:
+            if r["fn_mid_mm_rev"] <= 5 * med:
+                continue
+            code, printed = r["material_code"], r["fn_mid_mm_rev"]
+            smg20 = next((x for x in rs if x["material_code"] == "SMG20"), None)
+            if code == "SMG19" and smg20:
+                r["fn_mid_mm_rev"] = smg20["fn_mid_mm_rev"]
+                note = "SMG 19 feed printed ~25x the other groups (catalog formula error); the SMG 20 feed of the same column is used (same speed and engagement)"
+            elif code[3:].isdigit() and any(tools.startswith(t) and int(code[3:]) == n for t, n in DECIMAL_SLIP):
+                r["fn_mid_mm_rev"] = round(printed / 10, 5)
+                note = "feed printed 10x too high (decimal slip, e.g. 0.00240 for 0.00024 in); divided by 10"
+            else:
+                warnings.append(f"{where}: {tools} {op} {code} D {dc:g}: feed {printed} mm is > 5x the column; kept as printed")
+                continue
+            r["modifiers"] = r["modifiers"] | {"misprint": note, "fz_printed_mm": printed}
+    return rows
+
+
+def _parse_thread_mills(page: pymupdf.Page, title: str, series: str, source: str) -> Tuple[List[Dict], List[str]]:
+    """THREAD MILLS - INCH|METRIC tables (p278/279 of the catalog): one header row of cutter diameters under
+    "Zn = 3" / "Zn = 4", then per SMG block: [coolant] SMG, nominal speed, n line, fz line, speed range,
+    vf line. Unlike the other tables, the METRIC one is printed in m/min and mm."""
+    where = f"page {page.number + 1}"
+    rows: List[Dict] = []
+    warnings: List[str] = []
+    unit = "METRIC" if "METRIC" in title.upper() else "INCH"
+    tok = [t.strip() for t in page.get_text().split("\n") if t.strip()]
+    i = tok.index("THREAD MILLING")
+    zi = [k for k in range(i, i + 15) if re.fullmatch(r"Zn = \d", tok[k])]
+    if len(zi) != 2:
+        return rows, [f"{where}: thread mill table: Zn headings not found; skipped"]
+    k = zi[-1] + 1
+    printed = []
+    while not re.fullmatch(r"[PMKNSHO]", tok[k]):
+        printed.append(tok[k])
+        k += 1
+    dcs = [_diameter(t, unit) for t in printed]
+    # the narrower half of the columns sits under "Zn = 3" (9 inch / 12 metric cutters, split as printed)
+    split = {"INCH": 6, "METRIC": 7}[unit]
+    to_mm, sp_to_m = (25.4, 1 / 3.28084) if unit == "INCH" else (1.0, 1.0)
+    n_lab = re.compile(r"^n [\[(]")
+    nd = len(dcs)
+    prev_end = k
+    for j in [j for j in range(k, len(tok)) if n_lab.match(tok[j])]:
+        rpm, fz = tok[j + 1:j + 1 + nd], tok[j + 2 + nd:j + 2 + 2 * nd]
+        lo, hi = tok[j + 2 + 2 * nd], tok[j + 4 + 2 * nd]
+        vf = tok[j + 6 + 2 * nd:j + 6 + 3 * nd]
+        nominal = float(tok[j - 1])
+        # walk back over the label cells: SMG numbers (or a named material), the coolant code, ISO letter
+        back, prev_end = tok[prev_end:j - 1], j + 6 + 3 * nd
+        back = [b for b in back if not re.fullmatch(r"[PMKNSH]", b) and not b.startswith(">")]
+        coolant = next((b for b in back if re.fullmatch(r"[ADEM](?: / [ADEM])*", b)), "")
+        label = next((b for b in back if b != coolant), "")
+        try:
+            rpm, fz, vf = [float(x) for x in rpm], [float(x) for x in fz], [float(x) for x in vf]
+            lo, hi = float(lo), float(hi)
+        except ValueError:
+            warnings.append(f"{where}: thread mill block {label}: cells not read; skipped")
+            continue
+        smgs: list = _smgs(label) or ([label.upper()] if label.isalpha() else [])
+        if not smgs:
+            warnings.append(f"{where}: thread mill block at '{tok[j - 1]}': SMG not read; skipped")
+            continue
+        rng_note = {}
+        if not lo <= nominal <= hi or hi > 2 * nominal:
+            rng_note = {"range_note": f"printed range {lo:g}-{hi:g} doesn't fit the start speed {nominal:g} "
+                                      f"(misprint); range left out"}
+            lo = hi = None
+        for c, dc in enumerate(dcs):
+            zn = 3 if c < split else 4
+            expect = (nominal * 12 / (math.pi * dc / 25.4)) if unit == "INCH" else nominal * 1000 / (math.pi * dc)
+            if abs(rpm[c] - expect) > RPM_TOL * expect:
+                warnings.append(f"{where}: thread mill SMG {label} D {printed[c]}: rpm {rpm[c]:g} doesn't match "
+                                f"{nominal:g} (expected {expect:.0f}); cell skipped")
+                continue
+            for n in smgs:
+                if isinstance(n, str):
+                    iso, rep, code = "O", n.lower(), n
+                else:
+                    (iso, rep), code = OLD_SMG[n], f"SMG{n}"
+                rows.append({
+                    "brand": BRAND, "grade": "Thread Mills", "catalog_number": "", "tool_family": "Niagara thread mills",
+                    "operation": f"thread milling, Zn = {zn}", "iso_group": iso, "material_code": code, "cmc_no": "",
+                    "material": f"old SMG {n}: {rep}" if code.startswith("SMG") else rep,
+                    "hardness_hb": None, "hardness": "", "kc1_n_mm2": None,
+                    "application": "MILLING", "feed_type": "fz", "values_paired": False,
+                    "dc_min_mm": dc, "dc_max_mm": dc,
+                    "fn_min_mm_rev": None, "fn_mid_mm_rev": round(fz[c] * to_mm, 4), "fn_max_mm_rev": None,
+                    "vc_at_fn_min_m_min": round(lo * sp_to_m, 1) if lo else None,
+                    "vc_at_fn_mid_m_min": round(nominal * sp_to_m, 1),
+                    "vc_at_fn_max_m_min": round(hi * sp_to_m, 1) if hi else None,
+                    "modifiers": {"grade_note": "the table prints no grade; the tool names are used as the grade",
+                                  "series": series, "start_values": True, "zn": zn,
+                                  f"printed_{'inch' if unit == 'INCH' else 'metric'}": {
+                                      "vc": [lo, nominal, hi], "fz": fz[c], "rpm": rpm[c], "vf": vf[c],
+                                      "diameter": printed[c]},
+                                  "feed_note": "the printed vf is n x fz x Zn at the cutting edge; on a helical "
+                                               "interpolation program the tool-centre feed, vf x (thread major "
+                                               "diameter - Dc) / thread major diameter for internal threads",
+                                  "material_group_note": "Niagara uses Seco's older numeric material groups "
+                                                         "(SMG 1-22), not today's P1, M1 ... codes"}
+                                 | rng_note
+                                 | ({"coolant": ", ".join(COOLANT[x.strip()] for x in coolant.split("/"))} if coolant else {}),
+                    "source": source, "page": page.number + 1,
+                })
     return rows, warnings
 
 
@@ -323,7 +483,7 @@ def _zn_by_numbers(band, nlines, cols, gap, label_x, zns) -> Optional[List[int]]
         return out
     ny = nlines[0][0]
     nxt = nlines[1][0] if len(nlines) > 1 else 10_000
-    fz_ws = next((ws for y, ws in band if ny < y < nxt and any(w[4] == "fz" for w in ws)), None)
+    fz_ws = next((ws for y, ws in band if ny < y < nxt and any(_is_fz(w[4]) for w in ws)), None)
     vf_ws = next((ws for y, ws in band if ny < y < nxt and any(w[4] == "vf" for w in ws)), None)
     if fz_ws is None or vf_ws is None:
         return None

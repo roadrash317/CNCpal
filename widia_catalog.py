@@ -133,22 +133,26 @@ def parse_turning_start_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict
         for grades, vc in body:
             for grade in grades.split("/"):
                 speeds.setdefault(grade, set()).add(vc)
+        # a grade listed twice in one block (p736 M3: WS10PT alone at 185 and in "WS10PT/WU25PT" at 150) is
+        # a versatile grade: one row at the average of its printed starting speeds
         unclear = {g for g, v in speeds.items() if len(v) > 1}
-        if unclear:
-            warnings.append(f"{where} ({desc[:40]}): {sorted(unclear)} listed twice with different speeds; left out")
-        for grades, vc in body:
-            for grade in [g for g in grades.split("/") if g not in unclear]:
-                for code in labels[0].split("/"):
-                    out.append({
-                        "brand": BRAND, "grade": grade, "catalog_number": "", "tool_family": product,
-                        "operation": "turning, starting conditions", "iso_group": code[0], "material_code": code,
-                        "cmc_no": "", "material": f"{code} {desc}", "hardness": "", "hardness_hb": None,
-                        "application": "GENERAL TURNING", "feed_type": "fn", "values_paired": False,
-                        "dc_min_mm": None, "dc_max_mm": None,
-                        "fn_min_mm_rev": None, "fn_mid_mm_rev": None, "fn_max_mm_rev": None,
-                        "vc_at_fn_min_m_min": None, "vc_at_fn_mid_m_min": vc, "vc_at_fn_max_m_min": None,
-                        "modifiers": {"speed_note": "printed starting speed; the recommended range is drawn as a chart and not read"},
-                        "source": source, "page": page.number + 1})
+        body = [(g, vc, {}) for grades, vc in body for g in grades.split("/") if g not in unclear] + \
+               [(g, round(sum(speeds[g]) / len(speeds[g]), 1),
+                 {"speed_combined": f"listed {len(speeds[g])} times in this block with starting speeds "
+                                    f"{sorted(speeds[g])} m/min; the average is used"}) for g in sorted(unclear)]
+        for grade, vc, combined in body:
+            for code in labels[0].split("/"):
+                out.append({
+                    "brand": BRAND, "grade": grade, "catalog_number": "", "tool_family": product,
+                    "operation": "turning, starting conditions", "iso_group": code[0], "material_code": code,
+                    "cmc_no": "", "material": f"{code} {desc}", "hardness": "", "hardness_hb": None,
+                    "application": "GENERAL TURNING", "feed_type": "fn", "values_paired": False,
+                    "dc_min_mm": None, "dc_max_mm": None,
+                    "fn_min_mm_rev": None, "fn_mid_mm_rev": None, "fn_max_mm_rev": None,
+                    "vc_at_fn_min_m_min": None, "vc_at_fn_mid_m_min": vc, "vc_at_fn_max_m_min": None,
+                    "modifiers": {"speed_note": "printed starting speed; the recommended range is drawn as a chart and not read"}
+                                 | combined,
+                    "source": source, "page": page.number + 1})
     return out, warnings
 
 

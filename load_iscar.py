@@ -39,6 +39,11 @@ from iscar_materials import BRAND, parse_iscar_groups, parse_iscar_rows, parse_i
 from load_materials import FIELDS, merge_into_existing
 
 
+# pages that reprint a table another catalog gives and that one is loaded from: their warnings are dropped
+REPRINTS = {
+    "ALUMINUM_MACHINING.pdf": {126},     # H-REAM cutting conditions = HOLE_MAKING_CATALOG p417 (groups 21-30)
+}
+
 def default_application(name: str) -> str:
     n = name.upper()
     if any(k in n for k in ("MILL", "BARREL", "MULTI_MASTER", "MULTI-MASTER", "ENDMILL")):
@@ -118,6 +123,11 @@ def main() -> None:
         r, warnings = r + r2 + r3 + r4 + r5 + r6, warnings + w2 + w3 + w4 + w5 + w6
         r8, w8 = parse_iscar_guides(p, source)              # boring + reamer guides: descriptions mapped to groups
         r, warnings = r + r8, warnings + w8
+        # the generic speed-table reader warns about drill, reamer and tap tables it can't place; drop those
+        # warnings for pages one of the dedicated readers above did read
+        read = {row["page"] for row in r2 + r3 + r4 + r5 + r6 + r8} | REPRINTS.get(source, set())
+        warnings = [w for w in warnings if not (re.match(r"page (\d+)\b.*(without grade names|have no grade|without column headers)", w)
+                                                and int(re.match(r"page (\d+)", w).group(1)) in read)]
         if re.search(r"CBN|PCD|CERAMIC", source, re.I):      # categories mapped to groups (iscar_superhard)
             r7, w7 = parse_iscar_superhard(p, source)
             r, warnings = r + r7, warnings + w7
