@@ -343,7 +343,40 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
                                      | ({"ap_max_in": amax[k], "ap_max_mm": round(amax[k] * 25.4, 3)} if amax[k] else {}),
                         "source": source, "page": page.number + 1,
                     })
-    return rows, warnings
+    return _fix_fz_misprints(rows, warnings, where), warnings
+
+
+# Tools whose SMG 5-6 feeds are printed 10x too high (CM260 / CM290 p237, CM460 / CM490 p239 of the
+# Navigator: 0.00240" for 0.00024"), checked by hand
+DECIMAL_SLIP = {("CM260", 5), ("CM260", 6), ("CM460", 5), ("CM460", 6)}
+
+
+def _fix_fz_misprints(rows: List[Dict], warnings: List[str], where: str) -> List[Dict]:
+    """A feed far above the rest of its table column (> 5x the median at that diameter) is a misprint:
+    SMG 19 rows in the "M" tables (printed ~ 0.003-0.0045 x Dc, ~25x the other groups) take the SMG 20
+    feed of the same column (same speed and engagement); the DECIMAL_SLIP rows are divided by 10."""
+    cols: Dict[tuple, List[Dict]] = {}
+    for r in rows:
+        cols.setdefault((r["grade"], r["operation"], r["dc_min_mm"]), []).append(r)
+    for (tools, op, dc), rs in cols.items():
+        fz = sorted(r["fn_mid_mm_rev"] for r in rs)
+        med = fz[len(fz) // 2]
+        for r in rs:
+            if r["fn_mid_mm_rev"] <= 5 * med:
+                continue
+            code, printed = r["material_code"], r["fn_mid_mm_rev"]
+            smg20 = next((x for x in rs if x["material_code"] == "SMG20"), None)
+            if code == "SMG19" and smg20:
+                r["fn_mid_mm_rev"] = smg20["fn_mid_mm_rev"]
+                note = "SMG 19 feed printed ~25x the other groups (catalog formula error); the SMG 20 feed of the same column is used (same speed and engagement)"
+            elif code[3:].isdigit() and any(tools.startswith(t) and int(code[3:]) == n for t, n in DECIMAL_SLIP):
+                r["fn_mid_mm_rev"] = round(printed / 10, 5)
+                note = "feed printed 10x too high (decimal slip, e.g. 0.00240 for 0.00024 in); divided by 10"
+            else:
+                warnings.append(f"{where}: {tools} {op} {code} D {dc:g}: feed {printed} mm is > 5x the column; kept as printed")
+                continue
+            r["modifiers"] = r["modifiers"] | {"misprint": note, "fz_printed_mm": printed}
+    return rows
 
 
 def _parse_thread_mills(page: pymupdf.Page, title: str, series: str, source: str) -> Tuple[List[Dict], List[str]]:
