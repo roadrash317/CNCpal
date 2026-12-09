@@ -428,9 +428,6 @@ def parse_iscar(path: str, source: str, default_app: str) -> Tuple[List[Dict], L
             if "Threading Endmills" in text and "Cutting Diameter" in text:
                 prev = page           # speed + feed per cutting diameter: iscar_endmills reads these
                 continue
-            if not re.search(r"m/min|\bV[cC]\b|[Ss]peed|SFM", text):
-                prev = page           # no speed on the page: ranges like "K DFN 30-40" are seat-size codes (p106)
-                continue
             if sum(1 for w in ws if VC_RANGE_RE.match(w)) >= 10 and sum(1 for w in ws if PART_RE.match(w)) >= 1:
                 r, w = parse_speed_table_page(page, prev, source, default_app)
                 if re.search(r"Carbide\s+grade|grade\s+Carbide", page.get_text(), re.I):
@@ -439,6 +436,8 @@ def parse_iscar(path: str, source: str, default_app: str) -> Tuple[List[Dict], L
                     r_, w_ = parse_row_grade_page(page, source, default_app)
                     if len(r_) > len(r):
                         r, w = r_, w_
+                if not r and not re.search(r"m/min|\bV[cC]\b|[Ss]peed|SFM", text):
+                    w = [x for x in w if "without grade names" not in x]     # no speeds named: "K DFN 30-40" seat codes (p106), W.-Nr. lists
                 rows += r
                 warnings += w
             prev = page
