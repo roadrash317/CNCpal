@@ -69,7 +69,7 @@ Sandvik Coromant,c-2900-27.pdf,1s5GZvdhfWLZKSjEJBW7BE_fq02rjeWhY,142279296,2026-
 Sandvik Coromant,c-2900-29.pdf,1SwnPdFShrqao5t-bSE8asudGjvkd7Ple,106434420,2026-12-02,"python load_sandvik.py FILE ""Sandvik Rotating tools C-2900-29 (2023)""",
 Sandvik Coromant,CoroMill_Dura_Catalogue_2024-screen_no_price (en-gb).pdf,1QYsKbluX1rgAvvW8tUnFvp5bcOqebplE,4989136,2026-12-02,"python load_sandvik.py FILE ""Sandvik CoroMill Dura catalogue 2024"" --skip-inserts",
 Sandvik Coromant,CoroTap_2024_ENG.pdf,1jUsWIYzyYdWr0OKgdv0P9LNn7fWthvD6,5674813,2026-12-02,,no cutting data or grade tables read from this file
-Sandvik Coromant,Heat resistant super alloys application guide 2025.pdf,1nG2GhFZ0XzEdcrcyNVH3KNhwdXist2Xf,45912066,2026-12-02,,no cutting data or grade tables read from this file
+Sandvik Coromant,Heat resistant super alloys application guide 2025.pdf,1nG2GhFZ0XzEdcrcyNVH3KNhwdXist2Xf,45912066,2026-12-02,python load_sandvik_hrsa.py (values hand transcribed in sandvik_hrsa.py; the PDF is not read),
 Sandvik Coromant,Indexable milling tools catalogue 26.2 C-1040-382 (en-gb).pdf,1QVEpbwIR7mvLIZD3j7D2F8A1mKZP9sTh,26373320,2026-12-02,"python load_sandvik.py FILE ""Sandvik Indexable milling tools 26.2 C-1040-382 (2026)""",
 Sandvik Coromant,Latest-cutting-tools 26.1 C-1040-399 (en_gb).pdf,1gPMmH3x26fmA6_Xdgtrk1ORAcYg57PSC,27770892,2026-12-02,"python load_sandvik.py FILE ""Sandvik Latest cutting tools 26.1 C-1040-399 (2026)""",
 Sandvik Coromant,Latest-cutting-tools 26.2 C-1040-407 (en_gb).pdf,1adWf9sSsqCK5DoiRHOzVfqINLujHsZ7X,27541729,2026-12-02,"python load_sandvik.py FILE ""Sandvik Latest cutting tools 26.2 C-1040-407 (2026)""",
