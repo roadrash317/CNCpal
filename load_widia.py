@@ -29,6 +29,11 @@ def main() -> None:
     # Kennametal-layout parsers left unread
     r, w = parse_widia_turning(path, source, skip_pages={x["page"] for x in rows})
     rows, warnings = rows + r, warnings + w
+    for r in rows:
+        # Kennametal's C groups (composites) have no ISO 513 letter; the database files them under
+        # 'O' (other materials, as Sandvik's O groups); the material code keeps the C ('C1' ...)
+        if r["iso_group"] == "C":
+            r["iso_group"] = "O"
     for w in warnings:
         print(f"⚠️ {w}")
     bad = [r for r in rows if check_cutting_row(r)]
