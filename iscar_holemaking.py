@@ -312,9 +312,12 @@ def parse_dr_feed_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
             if id(h) not in feeds:
                 continue
             f0, f1 = feeds[id(h)]
-            row = _row("", "DR-TWIST indexable drills (cutting conditions)", "DRILLING", g[4], "DRILLING", "fn",
+            # one AL insert fits the drill bodies of several diameters; the catalog names no grade for it:
+            # the drill family stands in for the grade, as for TRI-DEEP and SUMO-CHAM
+            row = _row("DR-TWIST", "DR-TWIST indexable drills (cutting conditions)", "DRILLING", g[4], "DRILLING", "fn",
                        (f0, None, f1), (a, None, b), (None, None),
                        {"speed_note": "min-max", "chipformer": chip[id(h)],
+                        "grade_note": "the table prints no grade; the drill family is used as the grade",
                         "feed_note": f"feed range for drill size {h[4]}",
                         "catalog_note": "for 4xD and 5xD drills, decrease cutting data by 15%; "
                                         "with external coolant only, reduce cutting speed by 10%"},
