@@ -190,8 +190,8 @@ def parse_boring_speed_pages(metric: pymupdf.Page, inch: pymupdf.Page, source: s
     # header text that isn't a grade name: bare numbers whose suffix isn't in the text ("26" for 26G6),
     # two grades sharing a column ("KX & HX") or a tool ("Axiabore")
     names = {x: g.split("/")[0].strip() for x, g in cols}
-    unclear = [g for x, g in cols if not GRADE_RE.match(names[x])]
-    warnings_hdr = [f"{where}: columns {unclear} are not plain grade names; skipped"] if unclear else []
+    # these load under the label printed (approved), with a note saying what the label is
+    warnings_hdr = []
     inch_rows = {ws[0][4]: ws for y, ws in ibody if SMG_RE.match(ws[0][4])}
     out, warnings = [], warnings_hdr
     for y, ws in body:
@@ -222,11 +222,21 @@ def parse_boring_speed_pages(metric: pymupdf.Page, inch: pymupdf.Page, source: s
             warnings.append(f"{where}: {smg}: a speed is outside its grade column; row skipped")
             continue
         for g, (lo, hi) in cells.items():
-            g = names[next(x for x, gg in cols if gg == g)]
-            if not GRADE_RE.match(g):
-                continue
-            out.append(_row("", g, "Boring", "recommended speed range by insert grade", smg, "BORING",
-                            (None, None), None, (lo, None, hi), {}, source, metric.number + 1))
+            label = names[next(x for x, gg in cols if gg == g)]
+            if GRADE_RE.match(label):
+                grades, mod = [label], {}
+            elif "&" in label:      # "KX & HX": two grades sharing the column
+                grades = [p.strip() for p in label.split("&")]
+                mod = {"catalog_note": f"column headed '{label}' in the catalog: both grades share these speeds"}
+            elif label.isdigit():   # "26", "03": the grade's full name isn't printed
+                grades = [label]
+                mod = {"catalog_note": f"column headed only '{label}' in the catalog; the full grade name isn't printed"}
+            else:                   # "Axiabore": a tool named in place of a grade
+                grades = [label]
+                mod = {"catalog_note": f"column headed '{label}' (a tool, not a grade) in the catalog"}
+            for grade in grades:
+                out.append(_row("", grade, "Boring", "recommended speed range by insert grade", smg, "BORING",
+                                (None, None), None, (lo, None, hi), dict(mod), source, metric.number + 1))
     return out, warnings
 
 
