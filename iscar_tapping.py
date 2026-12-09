@@ -32,17 +32,38 @@ def parse_tap_spread(left: pymupdf.Page, right: pymupdf.Page, source: str) -> Tu
     xs = [w[0] for w in unit[1] if w[4].lower() == "m/min"]
     bounds = [(x - 6, (xs[k + 1] - 6) if k + 1 < len(xs) else 560) for k, x in enumerate(xs)]
     col_of = lambda w: next((k for k, (a, b) in enumerate(bounds) if a <= w[0] < b), None)
-    # header rows above the unit line, top to bottom
-    head = [(y, ws) for y, ws in lines if unit[0] - 100 < y < unit[0] - 2 and len(ws) >= len(xs) - 1]
+    # header rows above the unit line, top to bottom. On a single page (ALUMINUM p59) the row labels sit
+    # left of the columns and the hole-type cell wraps over three short lines ("1-2-3-" / "4-5"): keep
+    # only words over the columns and merge lines printed within a few points of each other
+    merged = []
+    for y, ws in lines:
+        if not (unit[0] - 160 < y < unit[0] - 2):
+            continue
+        ws = [w for w in ws if w[0] >= bounds[0][0] - 8]
+        if not ws:
+            continue
+        if merged and y - merged[-1][2] < 7:
+            merged[-1][1].extend(ws)
+            merged[-1][2] = y
+        else:
+            merged.append([y, list(ws), y])
+    head = []
+    for y, ws, _ in merged:
+        cols = {}
+        for w in sorted(ws, key=lambda w: w[1]):
+            k = min(range(len(xs)), key=lambda i: abs(_cx(w) - (bounds[i][0] + bounds[i][1]) / 2))
+            cols.setdefault(k, []).append(w[4])
+        if len(cols) >= len(xs) - 1:
+            head.append((y, [(k, "".join(v)) for k, v in cols.items()]))
     head = head[-len(HEADER_ROWS):]
     if len(head) != len(HEADER_ROWS):
         return [], [f"{where}: tap header rows not found; skipped"]
     spec = [dict() for _ in xs]
     for name, (y, ws) in zip(HEADER_ROWS, head):
-        for w in ws:
-            k = min(range(len(xs)), key=lambda i: abs(_cx(w) - (bounds[i][0] + bounds[i][1]) / 2))
-            spec[k][name] = w[4].replace("(1)", "")
-    groups = [((w[1] + w[3]) / 2, w[4]) for w in _words(left) if w[0] < 70 and w[1] > 150
+        for k, text in ws:
+            spec[k][name] = text.replace("(1)", "")
+    top = unit[0] if left is right else 150     # one page: the hole-type sketches above are numbered 1-5
+    groups = [((w[1] + w[3]) / 2, w[4]) for w in _words(left) if w[0] < 70 and w[1] > top
               and re.fullmatch(r"\d{1,2}", w[4])]
     # the two facing pages need not be printed at the same height or row spacing: with as many speed
     # rows as groups, pair them in order; otherwise anchor the first row on the first group
@@ -88,7 +109,9 @@ def parse_iscar_tapping(path: str, source: str) -> Tuple[List[Dict], List[str]]:
             left, right = doc[i - 1], doc[i]
             lt = left.get_text()
             if "Tap Selection Guide" in lt and "Material No" in lt and "SFM" not in right.get_text():
-                r, w = parse_tap_spread(left, right, source)
+                # the whole table on one page (aluminium groups only) or spread over two
+                one = lt.count("m/min") >= 5
+                r, w = parse_tap_spread(left, left if one else right, source)
                 rows += r
                 warnings += w
     return rows, warnings

@@ -62,8 +62,8 @@ def parse_threading_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], L
     rows: List[Dict] = []
     warnings: List[str] = []
     smg_lines = [(y, ws) for y, ws in L if ws[0][0] < 70 and SMG_RE.match(ws[0][4]) and len(ws) == 1]
-    if not smg_lines:
-        return [], []
+    if not smg_lines or "SMG – Cutting data" in page.get_text():
+        return [], []       # p20 "SMG – Cutting data" explains the material groups: no cutting data
     title = next((" ".join(w[4] for w in ws) for y, ws in L if 70 < y < 95 and ws[0][0] < 80), "")
     first_y = smg_lines[0][0]
     # a second table further down the page ("Drilling Threadmaster - Cutting data, drilling") has its own columns

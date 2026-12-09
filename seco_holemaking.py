@@ -105,6 +105,14 @@ def parse_drill_feed_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], 
         vc_w = [w for w in nums if abs(_cx(w) - vc_x) < 20 and INT_RE.match(w[4])]
         feeds = [w for w in nums if w not in vc_w]
         nxt = body[k + 1][1] if k + 1 < len(body) else []
+        # a metric feed printed with a point ("0.070", SD205A-MS S13 p158): metric when the inch value
+        # under it converts to the same feed (0.0028 in = 0.071 mm)
+        for w in ws[1:]:
+            if _cx(w) >= left and re.fullmatch(r"0\.\d{2,3}", w[4]) and abs(_cx(w) - vc_x) >= 20:
+                under = [v for v in nxt if IN_RE.match(v[4]) and abs(_cx(v) - _cx(w)) < 10]
+                if len(under) == 1 and abs(float(under[0][4]) * 25.4 / float(w[4]) - 1) < 0.08:
+                    feeds.append(tuple(w[:4]) + (w[4].replace(".", ","),) + tuple(w[5:]))
+        feeds.sort(key=lambda w: w[0])
         sfm_w = [w for w in nxt if abs(_cx(w) - vc_x) < 20 and INT_RE.match(w[4])]
         if len(vc_w) != 1 or len(sfm_w) != 1:
             warnings.append(f"{where}: {series} {smg}: speed / SFM not found; row skipped")
@@ -182,8 +190,8 @@ def parse_boring_speed_pages(metric: pymupdf.Page, inch: pymupdf.Page, source: s
     # header text that isn't a grade name: bare numbers whose suffix isn't in the text ("26" for 26G6),
     # two grades sharing a column ("KX & HX") or a tool ("Axiabore")
     names = {x: g.split("/")[0].strip() for x, g in cols}
-    unclear = [g for x, g in cols if not GRADE_RE.match(names[x])]
-    warnings_hdr = [f"{where}: columns {unclear} are not plain grade names; skipped"] if unclear else []
+    # these load under the label printed (approved), with a note saying what the label is
+    warnings_hdr = []
     inch_rows = {ws[0][4]: ws for y, ws in ibody if SMG_RE.match(ws[0][4])}
     out, warnings = [], warnings_hdr
     for y, ws in body:
@@ -214,11 +222,21 @@ def parse_boring_speed_pages(metric: pymupdf.Page, inch: pymupdf.Page, source: s
             warnings.append(f"{where}: {smg}: a speed is outside its grade column; row skipped")
             continue
         for g, (lo, hi) in cells.items():
-            g = names[next(x for x, gg in cols if gg == g)]
-            if not GRADE_RE.match(g):
-                continue
-            out.append(_row("", g, "Boring", "recommended speed range by insert grade", smg, "BORING",
-                            (None, None), None, (lo, None, hi), {}, source, metric.number + 1))
+            label = names[next(x for x, gg in cols if gg == g)]
+            if GRADE_RE.match(label):
+                grades, mod = [label], {}
+            elif "&" in label:      # "KX & HX": two grades sharing the column
+                grades = [p.strip() for p in label.split("&")]
+                mod = {"catalog_note": f"column headed '{label}' in the catalog: both grades share these speeds"}
+            elif label.isdigit():   # "26", "03": the grade's full name isn't printed
+                grades = [label]
+                mod = {"catalog_note": f"column headed only '{label}' in the catalog; the full grade name isn't printed"}
+            else:                   # "Axiabore": a tool named in place of a grade
+                grades = [label]
+                mod = {"catalog_note": f"column headed '{label}' (a tool, not a grade) in the catalog"}
+            for grade in grades:
+                out.append(_row("", grade, "Boring", "recommended speed range by insert grade", smg, "BORING",
+                                (None, None), None, (lo, None, hi), dict(mod), source, metric.number + 1))
     return out, warnings
 
 
@@ -268,7 +286,10 @@ def parse_speed_by_grade_page(page: pymupdf.Page, source: str) -> Tuple[List[Dic
 # Cells may be split over two or three lines ("0,08" over "-0,15"), so cells are rebuilt from words
 # whose x extents overlap within the row's band of lines.
 # ---------------------------------------------------------------------------
-FRANGE_RE = re.compile(r"^(\d*[.,]\d+)-(\d*[.,]\d+)$")   # inch pages drop the leading 0 (".004-.006")
+# the inch twin (p428) of the Pxx-EN1/EN2-06 table prints its K6 / K7 rows shifted a column and leaves CP15
+# empty; the metric page agrees with the rows around it, so its value is used (approved)
+TRUST_METRIC = {(427, "K6", "CP15"), (427, "K7", "CP15")}
+FRANGE_RE = re.compile(r"^(\d*[.,]\d+)-(\d*[.,]\d+|\d+)$")   # inch pages drop the leading 0 (".004-.006"); Nanojet prints "0,5-1"
 VC_RE = re.compile(r"^(\d{1,4})(?:\((\d{1,4})-(\d{1,4})\))?$")
 
 
@@ -369,7 +390,8 @@ def parse_reaming_page(page: pymupdf.Page, source: str, twin: Optional[pymupdf.P
                 continue
             mid = float(m.group(1))
             lo, hi = (float(m.group(2)), float(m.group(3))) if m.group(2) else (None, None)
-            if sfm is not None:
+            trusted = (page.number + 1, smg, g) in TRUST_METRIC
+            if sfm is not None and not trusted:
                 s = sfm.get((smg, g))
                 if s is None or not _sfm_ok(mid, s):
                     warnings.append(f"{where}: {reamer} {smg} {g}: {mid:g} m/min has no matching sfm ({s}) on the inch page; skipped")
@@ -380,6 +402,9 @@ def parse_reaming_page(page: pymupdf.Page, source: str, twin: Optional[pymupdf.P
                            (None, None), None, (lo, mid, hi), {"reamer": label, "ap_mm": ap} if ap else {"reamer": label},
                            source, page.number + 1)
                 row["fn_min_mm_rev"], row["fn_max_mm_rev"] = a, b
+                if trusted:
+                    row["modifiers"]["catalog_note"] = ("the inch page prints this row shifted (no CP15 value); "
+                                                        "the metric page's value is used")
                 out.append(row)
     return out, warnings
 

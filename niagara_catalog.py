@@ -147,6 +147,7 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
         band = [(y, ws) for y, ws in L if ty < y < end]
         zns = [int(ws[k + 2][4]) for y, ws in band[:12] for k in range(len(ws) - 2)
                if ws[k][4].upper() in ("ZN", "Z") and ws[k + 1][4] == "=" and ws[k + 2][4].isdigit()]
+        zns += [int(m.group(1)) for y, ws in band[:12] for w in ws if (m := re.fullmatch(r"Zn?=(\d+)", w[4], re.I))]
         nlines = [(y, ws) for y, ws in band if _is_n_line(ws)]
         if not nlines:
             warnings.append(f"{where}: {tools}: no rpm lines; skipped")
@@ -154,6 +155,14 @@ def parse_niagara_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
         label_x = next(w[0] for w in nlines[0][1] if w[4] == "n")
         hdr = next(((y, ws) for y, ws in band if y < nlines[0][0] and any(w[4] in ("SMG", "GROUP") for w in ws)
                     and any(w[0] > label_x + 20 for w in ws)), None)
+        if hdr is None:
+            # SCS738R p82: the diameters (1/4 ... 3/4) sit on their own line just under "GROUP", above the rpm
+            g_line = next(((y, ws) for y, ws in band if y < nlines[0][0] and any(w[4] in ("SMG", "GROUP") for w in ws)), None)
+            below = next(((y, ws) for y, ws in band if g_line and g_line[0] < y < min(g_line[0] + 12, nlines[0][0])
+                          and sum(1 for w in ws if w[0] > label_x + 20) >= 2
+                          and all(w[0] > label_x + 20 for w in ws)), None)
+            if below is not None:
+                hdr = (below[0], list(g_line[1]) + list(below[1]))
         if hdr is None:
             warnings.append(f"{where}: {tools}: diameter header not found; skipped")
             continue
