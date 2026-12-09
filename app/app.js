@@ -56,10 +56,36 @@
     "Ingersoll": "https://www.ingersoll-imc.com/catalogs",
     "Hertel": "https://www.mscdirect.com/products/hertel-products",
   };
-  // "Information obtained from Sandvik's catalog. Click for source"; the catalog file and page in the tooltip
+  // the published name of each catalog stored under a file name (the database keeps the loader's file name)
+  const CATALOG_TITLE = {
+    "c-2900-27.pdf": "Turning tools catalogue C-2900-27", "c-2900-25.pdf": "Solid round tools catalogue C-2900-25",
+    "c-2900-29.pdf": "Rotating tools catalogue C-2900-29", "kmt_vol1_turning.pdf": "Master Catalog 2018 Vol. 1 Turning Tools",
+    "seco_turning_2026_2.pdf": "Turning catalog 2026.2", "GB-Turning-20262pdf.pdf": "Turning catalog 2026.2",
+    "seco_milling_2026_sn2.pdf": "Milling catalog 2026.2", "GB-Milling-20262pdf.pdf": "Milling catalog 2026.2",
+    "seco_holemaking_2026_sn2.pdf": "Holemaking catalog 2026.2", "GB-Holemaking-2026SN2.pdf": "Holemaking catalog 2026.2",
+    "GB-SolidEndMills-20262pdf.pdf": "Solid End Mills catalog 2026.2", "GB-Threading-2026SN2.pdf": "Threading catalog 2026.2",
+    "Navigator_-_Niagara_Cutter_Solid_Milling_Catalog_-_2023.pdf": "Niagara Cutter Navigator solid milling catalog 2023",
+    "THREADING-CATALOG.pdf": "Threading catalog", "HOLE_MAKING_CATALOG.pdf": "Hole Making catalog",
+    "MULTI_MASTER_INDEXABLE_SOLID.pdf": "Multi-Master catalog", "ALUMINUM_MACHINING.pdf": "Aluminum Machining catalog",
+    "TURNING_CATALOG_part_1.pdf": "Turning catalog", "TURNING_CATALOG_part_2.pdf": "Turning catalog",
+    "DEEP_DRILLING_CATALOG_mm.pdf": "Deep Drilling catalog", "MILLING_CATALOG.pdf": "Milling catalog",
+    "BARREL_CATALOG.pdf": "Barrel catalog", "CBN_PCD_CERAMIC_catalog_71.pdf": "CBN, PCD & Ceramic catalog",
+    "Miniature_Parts_Catalog_part_1.pdf": "Miniature Parts catalog", "Miniature_Parts_Catalog_part_2.pdf": "Miniature Parts catalog",
+    "hertel-drills.pdf": "drills catalog", "hertel_tech_info taps.pdf": "taps technical information",
+    "MSC044_Hertel_243_010213_1a_Solid-milling.pdf": "solid milling catalog", "HertelNotch and Turning Inserts.pdf": "Notch and Turning Inserts catalog",
+  };
+  function catalogTitle(brand, source) {
+    if (!source) return "";
+    if (CATALOG_TITLE[source]) return `${brandShort(brand)} ${CATALOG_TITLE[source]}`;
+    if (!/\.pdf$/i.test(source)) return source;   // already the catalog's published name
+    const t = source.replace(/\.pdf$/i, "").replace(/[-_ ]*(pdf)?_?\((en-[a-z]{2}|en_gb)\)/gi, "").replace(/-screen.*$/i, "").replace(/_/g, " ").trim();
+    const bs = brandShort(brand);
+    return t.toLowerCase().startsWith(bs.toLowerCase()) ? bs + t.slice(bs.length) : `${bs} ${t}`;
+  }
+  // "Information obtained from Sandvik's catalog. Click for source"; the catalog's name and page in the tooltip
   function srcNote(brand, source, page) {
     const url = CATALOG_URL[brand];
-    const where = source ? `${source}${page ? ", page " + page : ""}` : "";
+    const where = source ? `${catalogTitle(brand, source)}${page ? ", PDF page " + page : ""}` : "";
     return h("span", { class: "small muted src-note", title: where || null },
       `Information obtained from ${brandShort(brand)}'s catalog.`,
       url ? [" ", h("a", { href: url, target: "_blank", rel: "noopener", title: where ? `Brand catalog page. Look for ${where}` : null, text: "Click for source" })] : null);
