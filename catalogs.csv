@@ -1,5 +1,10 @@
 brand,file,drive_id,size_bytes,added,loader,notes
 Hertel,hertel-drills.pdf,1-IvFZL3b-wQ5DI2hXx50SDfz42Qp8eSO,336503,2026-12-02,python load_hertel.py FILE,then python map_hertel_materials.py
+Hertel,hertel_tech_info taps.pdf,1BVjKbcH0nZNrMW8_NG_rXO9AJzTUIKmi,148123,2026-12-09,python load_hertel_tech.py FILE ...,then python map_hertel_materials.py
+Hertel,MSC044_Hertel_243_010213_1a_Solid-milling.pdf,1pQL8ykwG7RZKgT8p0uXYoYpHLZpF2rlp,331035,2026-12-09,python load_hertel_tech.py FILE ...,then python map_hertel_materials.py
+Hertel,Hertel Indexable Drills.pdf,1o5tgMdGyuz2E0CIF1K9cCXnILiCHYe-T,830320,2026-12-09,python load_hertel_tech.py FILE ...,then python map_hertel_materials.py
+Hertel,Hertel Modular Drills.pdf,1rlcJ9kANOEy6rNvjH6wLagUtwhqaDaIz,1839101,2026-12-09,python load_hertel_tech.py FILE ...,then python map_hertel_materials.py
+Hertel,HertelNotch and Turning Inserts.pdf,1SaYZSOfI3ujtNzRVVH8JDo4ryfTiODPl,5596648,2026-12-09,python load_hertel_tech.py FILE ...,then python map_hertel_materials.py
 ISCAR,ALUMINUM_MACHINING.pdf,1V6ROdKbXQ63KUlqcIXRjB4H3PlQq2xkp,66571601,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
 ISCAR,BARREL_CATALOG.pdf,1DRN_HipPFYHWRlbYSI3tiqpzYTlYKQH3,10138883,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
 ISCAR,BT30_CATALOG.pdf,1fwUQoI-XiknPmncZpnYgA6AnPN0HkyLo,8929736,2026-11-29,python load_iscar.py FILE ...,"load_iscar.py takes all ISCAR catalogs in one run, in order of preference (see README)"
