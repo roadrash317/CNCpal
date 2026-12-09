@@ -175,7 +175,9 @@ CASES: List[Tuple] = [
     (81, GROOVE, "CoroCut 2", "C2I-G2N-0300 0004-GF", "GC1205", "ISM narrow grooving", 85, 0.09,
      {"ap": 3, "hrc": 46, "note": "MRR 22 cm3/min"}),
     (81, GROOVE, "CoroCut 2", "C2I-G2N-0300 0004-TF", "GC1205", "ISM narrow grooving", 95, 0.1,
-     {"ap": 3, "hrc": 46, "note": "MRR 25 cm3/min"}),
+     {"ap": 3, "hrc": 46, "note": "MRR 25 cm3/min",
+      "misprint": "printed 95 m/min, fn 0.1 mm/rev (.0035 in/rev), MRR 25 cm3/min: 95 x 3 x 0.1 = 28.5, so one value "
+                  "is off (fn 0.09 or vc 85 would give 25; p83 runs this insert at 85 m/min, fn 0.1)"}),
     (81, GROOVE, "CoroCut 2", "C2I-F2N-0300-RM", "S205", "ISM narrow grooving, full radius", 95, 0.12,
      {"ap": 3, "hrc": 46, "note": "MRR 34 cm3/min"}),
     (82, GROOVE, "CoroCut 1-2", "L123H1-0200-RO", "S205", "ISM seal-fin grooves", 60, 0.4, {"ap": 0.3, "hrc": 46}),
@@ -208,7 +210,9 @@ CASES: List[Tuple] = [
     (85, TURN, "CoroTurn 107", "RCMT 0803MP-L3", "S205", "ISM finishing profile", 75, 0.4,
      {"ap": 0.25, "hrc": 46, "note": "MRR 7.5 cm3/min"}),
     (85, GROOVE, "CoroCut 2", "C2I-J2N-0600-RM", "S205", "ISM finish profiling", 80, 0.35,
-     {"ap": 0.25, "hrc": 46, "note": "MRR 32 cm3/min"}),
+     {"ap": 0.25, "hrc": 46,
+      "misprint": "printed fn 0.35 mm/rev (.0157 in/rev = 0.4 mm) and MRR 32 cm3/min, which belong to the p80 "
+                  "roughing line (80 x 1 x 0.4 = 32); 80 x 0.25 x 0.35 = 7. The mm/rev value is used"}),
     (85, GROOVE, "CoroCut 2", "C2I-H2N-0500-RF", "S205", "ISM finish profiling", 80, 0.3,
      {"ap": 0.25, "hrc": 46, "note": "MRR 6 cm3/min"}),
     (85, GROOVE, "CoroCut 2", "C2I-H2N-0400-RF", "S205", "ISM finish profiling", 80, 0.25,
