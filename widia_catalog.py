@@ -83,10 +83,11 @@ def parse_starting_speeds_page(page: pymupdf.Page, source: str) -> Tuple[List[Di
                         continue
                     if all(c[4] in ("-", "–", "—") for c in cell):
                         continue      # grade not recommended for this group
-                    if any(c[4] in ("-", "–", "—") for c in cell):
-                        warnings.append(f"{where} ({product}): {letter}{n} {grade}: partly empty; skipped")
-                        continue
-                    v = [float(c[4]) for c in cell]
+                    # "160 135 –" (M1200 Max P6 WP35CM): load the speeds printed, leave the dash empty
+                    v = [None if c[4] in ("-", "–", "—") else float(c[4]) for c in cell]
+                    gap_note = ({"catalog_note": "the catalog prints a dash for "
+                                 + " and ".join(LEVELS[i] for i in range(3) if v[i] is None) + "; left empty"}
+                                if None in v else {})
                     out.append({
                         "brand": BRAND, "grade": grade, "catalog_number": "", "tool_family": product,
                         "operation": "recommended starting speeds", "iso_group": letter,
@@ -97,7 +98,7 @@ def parse_starting_speeds_page(page: pymupdf.Page, source: str) -> Tuple[List[Di
                         "vc_at_fn_min_m_min": v[0], "vc_at_fn_mid_m_min": v[1], "vc_at_fn_max_m_min": v[2],
                         "modifiers": {"speed_columns": list(LEVELS),
                                       "speed_note": "three unlabelled columns read as light / general purpose / heavy "
-                                                    "machining (speed falls as average chip thickness rises)"},
+                                                    "machining (speed falls as average chip thickness rises)"} | gap_note,
                         "source": source, "page": page.number + 1})
     return out, warnings
 

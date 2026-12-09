@@ -171,7 +171,14 @@ def parse_topcut_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List
             grades = [w[4] for w in ws if WGRADE_RE.match(w[4])]
             ux = next(w[0] for w in ws if w[4] == "mm/rev")
             speeds = [num(w[4]) for w in ws if NUM_RE.match(w[4]) and 200 < w[0] < ux]
-            feeds = [w for w in ws if w[0] > ux + 10]
+            feeds = []
+            for w in (w for w in ws if w[0] > ux + 10):
+                # "0,10" "-0,15" extracted as two words (S4 -V38): one range
+                if feeds and re.fullmatch(r"-\d+,\d+", w[4]) and re.fullmatch(r"\d+,\d+", feeds[-1][4]) \
+                        and w[0] - feeds[-1][2] < 4:
+                    feeds[-1] = tuple(feeds[-1][:2]) + (w[2], feeds[-1][3], feeds[-1][4] + w[4]) + tuple(feeds[-1][5:])
+                else:
+                    feeds.append(w)
             if not lab or len(grades) != 2 or len(speeds) != 3 or len(feeds) != len(diams):
                 warnings.append(f"{where} (Top Cut 4): line at y={y:.0f} doesn't fit the table; skipped")
                 continue

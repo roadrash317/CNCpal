@@ -96,10 +96,17 @@ def parse_endmill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Lis
         # cutter diameters: the line of numbers just under the header
         dline = next((dws for dy, dws in L[k + 1:k + 4] if 0 < dy - y < 30 and len(dws) >= 1
                       and all(METRIC_NUM.match(w[4]) for w in dws)), None)
+        frac = lambda t: (int(t.split("/")[0]) / int(t.split("/")[1])) if "/" in t else float(t)
+        inch_d = False
+        if dline is None:
+            # ST5341 p311: an inch-size tool (1/8 ... 1) with metric feeds; diameters converted to mm
+            dline = next((dws for dy, dws in L[k + 1:k + 4] if 0 < dy - y < 30 and len(dws) >= 3
+                          and all(re.fullmatch(r"\d+/\d+|1", w[4]) for w in dws)), None)
+            inch_d = dline is not None
         if dline is None:
             warnings.append(f"{where}: {tool} {operation}: no cutter diameter line; skipped")
             continue
-        cols = [(_cx(w), num(w[4])) for w in dline]
+        cols = [(_cx(w), round(frac(w[4]) * 25.4, 3) if inch_d else num(w[4])) for w in dline]
         gap = min((b[0] - a[0] for a, b in zip(cols, cols[1:])), default=30)
         end = L[heads[h + 1]][0] if h + 1 < len(heads) else 10_000
         end = min([end] + [ty for ty, _, _ in titles if ty > y])

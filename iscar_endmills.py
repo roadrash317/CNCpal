@@ -184,6 +184,9 @@ def parse_thread_mill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict],
     # the line of cutting diameters (2 3 4 6 ... 30) under "Cutting Diameter"
     dl = next(((y, ws) for y, ws in lines if sum(1 for w in ws if re.fullmatch(r"\d{1,2}", w[4]) and w[0] > no[2] + 40) >= 6), None)
     if dl is None:
+        text = page.get_text()
+        if "SFM" in text and "m/min" not in text:
+            return [], []     # the inch twin (fractional diameters, in/tooth) of the metric page before it
         return [], [f"{where}: cutting diameter line not found; skipped"]
     diams = [(_cx(w), float(w[4])) for w in dl[1] if re.fullmatch(r"\d{1,2}", w[4]) and w[0] > no[2] + 40]
     m = [x for x in re.findall(r"\(([^)]*)\)", title) if x not in ("Metric", "Imperial")]

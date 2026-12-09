@@ -105,6 +105,14 @@ def parse_drill_feed_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], 
         vc_w = [w for w in nums if abs(_cx(w) - vc_x) < 20 and INT_RE.match(w[4])]
         feeds = [w for w in nums if w not in vc_w]
         nxt = body[k + 1][1] if k + 1 < len(body) else []
+        # a metric feed printed with a point ("0.070", SD205A-MS S13 p158): metric when the inch value
+        # under it converts to the same feed (0.0028 in = 0.071 mm)
+        for w in ws[1:]:
+            if _cx(w) >= left and re.fullmatch(r"0\.\d{2,3}", w[4]) and abs(_cx(w) - vc_x) >= 20:
+                under = [v for v in nxt if IN_RE.match(v[4]) and abs(_cx(v) - _cx(w)) < 10]
+                if len(under) == 1 and abs(float(under[0][4]) * 25.4 / float(w[4]) - 1) < 0.08:
+                    feeds.append(tuple(w[:4]) + (w[4].replace(".", ","),) + tuple(w[5:]))
+        feeds.sort(key=lambda w: w[0])
         sfm_w = [w for w in nxt if abs(_cx(w) - vc_x) < 20 and INT_RE.match(w[4])]
         if len(vc_w) != 1 or len(sfm_w) != 1:
             warnings.append(f"{where}: {series} {smg}: speed / SFM not found; row skipped")
@@ -268,7 +276,7 @@ def parse_speed_by_grade_page(page: pymupdf.Page, source: str) -> Tuple[List[Dic
 # Cells may be split over two or three lines ("0,08" over "-0,15"), so cells are rebuilt from words
 # whose x extents overlap within the row's band of lines.
 # ---------------------------------------------------------------------------
-FRANGE_RE = re.compile(r"^(\d*[.,]\d+)-(\d*[.,]\d+)$")   # inch pages drop the leading 0 (".004-.006")
+FRANGE_RE = re.compile(r"^(\d*[.,]\d+)-(\d*[.,]\d+|\d+)$")   # inch pages drop the leading 0 (".004-.006"); Nanojet prints "0,5-1"
 VC_RE = re.compile(r"^(\d{1,4})(?:\((\d{1,4})-(\d{1,4})\))?$")
 
 

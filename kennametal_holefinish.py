@@ -143,6 +143,8 @@ def parse_table_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[
         diam_line = next((ws for y, ws in reversed(lines[max(0, hi - 8):hi])
                           if any(re.fullmatch(r"\d+,\d+-\d+,\d+mm", w[4]) for w in ws)), None)
         for y, ws in body:
+            if ws[0][4].startswith("*"):
+                continue        # footnote ("*For taper reamers vc min 5 m/min ...")
             nums = [w for w in ws if NUM_RE.match(w[4]) or w[4] in DASH]
             if len([w for w in ws if any(abs(_cx(w) - t[1]) < 12 for t in triples)]) == 0:
                 continue

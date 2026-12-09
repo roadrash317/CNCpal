@@ -22,7 +22,7 @@ from sandvik_catalog import _cx, _lines
 
 VC_RE = re.compile(r"^(\d{2,4})(?:-(\d{2,4}))?(?:-(\d{2,4}))?$")
 FEED_RE = re.compile(r"^(\d?\.\d+)(?:-(\d?\.\d+))?$")
-DIAM_RE = re.compile(r"^(?:D=|Ø|∅)?(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)(?:mm)?$")
+DIAM_RE = re.compile(r"^(?:DC?=|Ø|∅)?(\d+(?:\.\d+)?)-(?:Ø|∅)?(\d+(?:\.\d+)?)(?:mm)?$")     # "Ø4-Ø5" too
 
 
 def _columns(page: pymupdf.Page, top: float) -> List[Tuple[float, float, List[float]]]:
@@ -58,6 +58,9 @@ def _feeds(text: str) -> Optional[Tuple[Optional[float], Optional[float], Option
     if len(t) == 1 and FEED_RE.match(t[0]):
         a, b = FEED_RE.match(t[0]).groups()
         return (float(a), None, float(b)) if b else (None, float(a), None)
+    m3 = re.fullmatch(r"(\d?\.\d+)-(\d?\.\d+)-(\d?\.\d+)", t[0]) if len(t) == 1 else None
+    if m3:              # min-rec-max printed in one cell (SPADECHAM: "0.30-0.40-0.50")
+        return tuple(float(x) for x in m3.groups())
     if len(t) == 3 and all(re.fullmatch(r"\d?\.\d+", x) for x in t):
         return tuple(float(x) for x in t)
     return None
@@ -79,7 +82,7 @@ def parse_drill_table_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict],
     lines = [(y, ws) for y, ws in lines if ws]
     words = [w for y, ws in lines for w in ws]
     no = next((w for w in words if re.fullmatch(r"No\.(\(\d\))?|number", w[4])), None)
-    vc_head = next((w for w in words if w[4] in ("Vc", "V", "vc")), None)
+    vc_head = next((w for w in words if w[4].rstrip(",") in ("Vc", "V", "vc")), None)     # "Vc, m/min"
     if no is None or vc_head is None:
         return [], []
     groups = [w for w in words if w[1] > no[3] and abs(_cx(w) - _cx(no)) < 15 and GROUP_RE.match(w[4])]
@@ -92,15 +95,30 @@ def parse_drill_table_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict],
         return [], [f"{where}: speed column not found; skipped"]
     # diameter bands: header text above each feed column ("D=4-4.9", "Ø3-5")
     head = [w for w in words if w[1] < head_bottom and w[1] > no[1] - 60]
-    bands = []
-    for c in cols:
-        if c[0] < vc_col[1] - 1:
+    # only columns of this table: they share the speed column's row rules (a drawing beside the table,
+    # SPADECHAM p111's "Wear Limit 0.2-0.3", has
+    # rules of their own, and stands apart from the table: keep columns that touch the one before)
+    shares = lambda c: sum(1 for r in c[2] if any(abs(r - v) < 1.5 for v in vc_col[2])) >= 2
+    bands, labels = [], {}
+    edge = vc_col[1]
+    for c in sorted(cols, key=lambda c: c[0]):
+        if c[0] < vc_col[1] - 1 or not shares(c):
             continue
+        if c[0] > edge + 12:
+            break
+        edge = max(edge, c[1])
         hs = [w for w in head if c[0] - 3 <= _cx(w) <= c[1] + 3 and DIAM_RE.match(w[4])]
+        if not hs:          # "DC=33.0-40.0" printed once over two head-type columns (HFP-IQ, IFP-IQ)
+            hs = [w for w in head if DIAM_RE.match(w[4]) and w[4].startswith("DC=") and w[0] < c[1] and w[2] > c[0]]
+        lab = [w[4] for w in head if c[0] - 3 <= _cx(w) <= c[1] + 3 and re.fullmatch(r"[A-Z]{2,5}-[A-Z]{2,4}", w[4])]
         if hs:              # the lowest one: a title above the table can also name a diameter range
             a, b = (float(v) for v in DIAM_RE.match(max(hs, key=lambda w: w[1])[4]).groups())
             bands.append((c, a, b))
+            if len(lab) == 1:
+                labels[id(c)] = lab[0]
     title = _title(lines, no[1] - 5)
+    # a solid drill's only grade sits as a column of the product table on the same page (SCCD-ACF: IC608)
+    page_grades = sorted({w[4] for w in words if re.fullmatch(r"IC\d{2,4}", w[4])})
     if not re.search(r"DRILL|REAM|CHAM|DEEP|BTA|BOR|SCD|TWIST|GD-DH|MNSNT|ICN", f"{title} {_section(page)}", re.I):
         return [], []          # thread mills and end mills also give feeds per diameter; they aren't drills
     if not bands:
@@ -138,8 +156,10 @@ def parse_drill_table_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict],
                 continue
             fmin, fmid, fmax = feeds
             for n in range(int(lo_g), int(hi_g or lo_g) + 1):
+                lab = labels.get(id(c), "")
                 out.append({
-                    "brand": BRAND, "grade": family, "catalog_number": "", "tool_family": title or family,
+                    "brand": BRAND, "grade": f"{family} {lab}".strip(), "catalog_number": lab,
+                    "tool_family": title or family,
                     "operation": "", "iso_group": "", "material_code": str(n), "cmc_no": "",
                     "material": f"ISCAR group {n}", "hardness": "", "hardness_hb": None,
                     "application": app, "feed_type": "fn", "values_paired": False,
@@ -147,7 +167,9 @@ def parse_drill_table_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict],
                     "fn_min_mm_rev": fmin, "fn_mid_mm_rev": fmid, "fn_max_mm_rev": fmax,
                     "vc_at_fn_min_m_min": vcs[0], "vc_at_fn_mid_m_min": vcs[1], "vc_at_fn_max_m_min": vcs[2],
                     "ap_mm": None,
-                    "modifiers": {"grade_note": "the table prints no grade; the drill family is used as the grade",
+                    "modifiers": {"grade_note": "the table prints no grade; the drill family is used as the grade"
+                                                + (f" (the product table on this page lists only {page_grades[0]})"
+                                                   if len(page_grades) == 1 else ""),
                                   "speed_note": "min / recommended / max" if vcs[0] and vcs[1] else
                                                 "min-max" if vcs[0] else "recommended starting speed"},
                     "source": source, "page": page.number + 1})
@@ -249,6 +271,59 @@ def parse_tri_deep_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], Li
     return out, warnings
 
 
+def parse_dr_feed_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    """DR-TWIST "Cutting Conditions" (ALUMINUM p116): one speed per material block (a merged cell over
+    several groups) and one feed range per drill size (DR-04 ... DR-11/12, chipformer AL) that holds for
+    every group. Each row is a group x drill size."""
+    from iscar_catalog import _rules_at
+    from iscar_reaming import _row, _rng
+    where = f"page {page.number + 1}"
+    words = page.get_text("words")
+    heads = [w for w in words if re.fullmatch(r"DR-\d{2}(?:/\d{2})?", w[4])]
+    if heads:   # the header line holds most DR- labels (the drawing above is labelled "DR-06" too)
+        y0 = max((h[1] for h in heads), key=lambda y: sum(1 for h in heads if abs(h[1] - y) < 3))
+        heads = sorted((h for h in heads if abs(h[1] - y0) < 3), key=lambda h: h[0])
+    if len(heads) < 2:
+        return [], [f"{where}: DR-TWIST size columns not found; skipped"]
+    top = max(w[3] for w in heads)
+    chip = {id(h): next((w[4] for w in words if w[1] > h[3] - 1 and w[1] < h[3] + 12
+                         and abs(_cx(w) - _cx(h)) < 15 and re.fullmatch(r"[A-Z]{2}", w[4])), "") for h in heads}
+    feeds = {}
+    for h in heads:
+        f = next((w for w in words if w[1] > top + 5 and abs(_cx(w) - _cx(h)) < 18 and _rng(w[4]) and "." in w[4]), None)
+        if f:
+            feeds[id(h)] = _rng(f[4])
+    vcs = [w for w in words if w[1] > top and w[2] < heads[0][0] and re.fullmatch(r"\d{2,3}-\d{2,3}", w[4])]
+    if not vcs or not feeds:
+        return [], [f"{where}: DR-TWIST speeds or feeds not found; skipped"]
+    rules = _rules_at(page, [_cx(vcs[0])])
+    # the group column: numbers left of the speeds (the second of the two group columns, "Mat. No.")
+    gx = max((w[0] for w in words if w[1] > top and w[2] < vcs[0][0] and GROUP_RE.fullmatch(w[4])), default=None)
+    groups = [w for w in words if w[1] > top and gx is not None and abs(w[0] - gx) < 4 and GROUP_RE.fullmatch(w[4])]
+    out, warnings = [], []
+    for g in groups:
+        cy = (g[1] + g[3]) / 2
+        inside = [v for v in vcs if not any(min(cy, (v[1] + v[3]) / 2) < r < max(cy, (v[1] + v[3]) / 2) for r in rules)]
+        if len(inside) != 1:
+            warnings.append(f"{where}: DR-TWIST group {g[4]}: no single speed cell beside it; skipped")
+            continue
+        a, b = _rng(inside[0][4])
+        for h in heads:
+            if id(h) not in feeds:
+                continue
+            f0, f1 = feeds[id(h)]
+            row = _row("", "DR-TWIST indexable drills (cutting conditions)", "DRILLING", g[4], "DRILLING", "fn",
+                       (f0, None, f1), (a, None, b), (None, None),
+                       {"speed_note": "min-max", "chipformer": chip[id(h)],
+                        "feed_note": f"feed range for drill size {h[4]}",
+                        "catalog_note": "for 4xD and 5xD drills, decrease cutting data by 15%; "
+                                        "with external coolant only, reduce cutting speed by 10%"},
+                       source, page.number + 1)
+            row["catalog_number"] = h[4]
+            out.append(row)
+    return out, warnings
+
+
 def parse_iscar_holemaking(path: str, source: str) -> Tuple[List[Dict], List[str]]:
     rows: List[Dict] = []
     warnings: List[str] = []
@@ -263,6 +338,8 @@ def parse_iscar_holemaking(path: str, source: str) -> Tuple[List[Dict], List[str
                 warnings += w
             elif re.search(r"m/min", t) and re.search(r"mm/rev|\(mm/rev\)", t):
                 r, w = parse_drill_table_page(page, source)
+                if not r and "Feed Vs. Drill Diameter" in t and re.search(r"\bDR-\d{2}", t):
+                    r, w = parse_dr_feed_page(page, source)     # DR-TWIST: one feed per drill size
                 rows += r
                 warnings += w
     return rows, warnings

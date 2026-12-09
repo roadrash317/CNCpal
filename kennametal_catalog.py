@@ -22,7 +22,7 @@ from sandvik_catalog import Word, _cx, _lines
 
 BRAND = "Kennametal"
 NUM = r"\d+(?:,\d+)?"
-GRADE_RE = re.compile(r"^(?:K[A-Z]{0,4}\d{1,4}[A-Z]{0,2}\d*|W[PUSKM]\d+\w*|THM\w*)$")   # Kennametal K..; WIDIA WP/WU/WS/WK/WM..
+GRADE_RE = re.compile(r"^(?:K[A-Z]{0,4}\d{1,4}[A-Z]{0,2}\d*|W[PUSKM]\d+\w*|THM\w*|SP\d{4})$")   # Kennametal K..; WIDIA WP/WU/WS/WK/WM..
 COATINGS = ("Uncoated", "TiAlN", "AlTiN", "TiCN", "TiN", "ZrN", "AlCrN")
 
 
@@ -111,6 +111,8 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
                 continue
             if GRADE_RE.match(w[4]) or w[4] in COATINGS:     # general-purpose end mills are sold by coating
                 grades[k] = w[4]
+            elif "/" in w[4] and GRADE_RE.match(w[4].split("/")[0]):     # "WP15PE/TiAIN": grade / coating
+                grades[k] = w[4].split("/")[0]
             elif w[4] in ("short", "medium", "long", "extra-long", "standard", "stub"):
                 variants[k] = w[4]
     if None in grades:
@@ -134,7 +136,7 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
         for w in ws:
             if len(w[4]) == 1 and w[4] in "PMKNSH" and 20 < w[0] < 66:
                 letters.append((y, w[4]))
-        nw = next((w for w in ws if 60 < w[0] < 82 and re.fullmatch(r"\d", w[4])), None)
+        nw = next((w for w in ws if 60 < w[0] < 92 and re.fullmatch(r"\d", w[4])), None)     # right-hand pages sit further right
         if not nw or "fz" not in texts:
             continue
         rows.append((y, int(nw[4]), ws))
@@ -153,10 +155,12 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
         top = block[0][0] - 4
         bottom = blocks[bi + 1][0][0] - 4 if bi + 1 < len(blocks) else block[-1][0] + 6
         ls = {g for y, g in letters if top <= y <= bottom}
-        if len(ls) != 1:
+        if len(ls) < 1:
             return [], [f"{where} ({product}): block of rows {block[0][1]}-{block[-1][1]} has letters {sorted(ls)}; skipped"]
-        letter = ls.pop()
+        span = [(y, g) for y, g in letters if top <= y <= bottom]
         for y, n, ws in block:
+            # WavCut p543 numbers M1 M2 S3 S4 straight on: a block can hold two letters, each centred on its rows
+            letter = min(span, key=lambda t: abs(t[0] - y))[1]
             texts = ["fz" if w[4] == "Fz" else w[4] for w in ws]
             k = texts.index("fz")
             ap_max = bool(re.search(r"\bap1? max\b", " ".join(texts[:k]), re.I))     # "ap max, 0,4 x D": full flute length, only ae given
@@ -501,18 +505,39 @@ def _letter_blocks(rows, letters, where, product):
     for bi, block in enumerate(blocks):
         top = block[0][0] - 4
         bottom = blocks[bi + 1][0][0] - 4 if bi + 1 < len(blocks) else block[-1][0] + 8
-        ls = {g for y, g in letters if top <= y <= bottom}
-        if len(ls) != 1:
-            raise ValueError(f"{where} ({product}): block of rows {block[0][1]}-{block[-1][1]} has letters {sorted(ls)}")
-        out.append((ls.pop(), block))
-    return out
+        span = [(y, g) for y, g in letters if top <= y <= bottom]
+        if not span:
+            raise ValueError(f"{where} ({product}): block of rows {block[0][1]}-{block[-1][1]} has letters []")
+        # a block numbered straight on across two letters (1-3 under P, 4-6 under N): each row takes
+        # the letter printed nearest it, the letters being centred on their rows
+        for r in block:
+            letter = min(span, key=lambda t: abs(t[0] - r[0]))[1]
+            if out and out[-1][0] == letter and out[-1][1][-1][0] < r[0] and out[-1][2] == bi:
+                out[-1][1].append(r)
+            else:
+                out.append((letter, [r], bi))
+    return [(letter, block) for letter, block, _ in out]
 
 
 def parse_solid_drill_page(page: pymupdf.Page, source: str) -> Tuple[List[Dict], List[str]]:
+    """One or more tables, each under its own "Series • Grade ... • Metric" title (B707 p150: KC7315,
+    KN15 and KCMS15 tables on one page)."""
     lines = _lines(page)
+    starts = [i for i, (y, ws) in enumerate(lines) if "Grade" in [w[4] for w in ws] and "•" in " ".join(w[4] for w in ws)
+              and y > 55]
+    if not starts:
+        return [], []
+    out, warnings = [], []
+    for k, i in enumerate(starts):
+        end = starts[k + 1] if k + 1 < len(starts) else len(lines)
+        r, w = _solid_drill_table(page, source, lines[i:end])
+        out, warnings = out + r, warnings + w
+    return out, warnings
+
+
+def _solid_drill_table(page: pymupdf.Page, source: str, lines) -> Tuple[List[Dict], List[str]]:
     where = f"page {page.number + 1}"
-    title = next((_printable(" ".join(w[4] for w in ws).replace("™", "").replace("®", "")) for y, ws in lines[:10]
-                  if 55 < y < 90 and "Grade" in [w[4] for w in ws]), "")
+    title = _printable(" ".join(w[4] for w in lines[0][1]).replace("™", "").replace("®", ""))
     hdr = next(((i, y, ws) for i, (y, ws) in enumerate(lines)
                 if {"Group", "min", "max"} <= {w[4] for w in ws} and "Value" in [w[4] for w in ws]), None)
     if not title or not hdr:
