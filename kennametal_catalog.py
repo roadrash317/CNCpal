@@ -23,6 +23,9 @@ from sandvik_catalog import Word, _cx, _lines
 BRAND = "Kennametal"
 NUM = r"\d+(?:,\d+)?"
 GRADE_RE = re.compile(r"^(?:K[A-Z]{0,4}\d{1,4}[A-Z]{0,2}\d*|W[PUSKM]\d+\w*|THM\w*|SP\d{4})$")   # Kennametal K..; WIDIA WP/WU/WS/WK/WM..
+# grades printed only inside a logo image above the speed column (read from the page): (page, first word of
+# the product) -> grade. Vol. 2 p987: the CFRP routers' "beyond KCN05" badge
+GRADE_IN_IMAGE = {(987, "Compression-Style"): "KCN05", (987, "Down-Cut"): "KCN05", (987, "Bur-Style"): "KCN05"}
 COATINGS = ("Uncoated", "TiAlN", "AlTiN", "TiCN", "TiN", "ZrN", "AlCrN")
 
 
@@ -115,6 +118,8 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
                 grades[k] = w[4].split("/")[0]
             elif w[4] in ("short", "medium", "long", "extra-long", "standard", "stub"):
                 variants[k] = w[4]
+    if None in grades and (page.number + 1, product.split()[0]) in GRADE_IN_IMAGE:
+        grades = [g or GRADE_IN_IMAGE[(page.number + 1, product.split()[0])] for g in grades]
     if None in grades:
         # general-purpose end mills are sold by coating, named in the title ("... Application Data • TiAlN • Metric")
         coat = next((c for c in COATINGS if re.search(rf"\b{c}\b", product)), None)
@@ -124,6 +129,8 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
     # "Finishing" / "Roughing" over side-by-side speed blocks
     stage_ws = sorted((w for _, ws in above for w in ws if w[4] in ("Finishing", "Roughing")), key=lambda w: w[0])
     stage = [w[4].lower() for w in stage_ws] if len(stage_ws) == len(vc_cols) else [""] * len(vc_cols)
+    # Bur-Style Router CBDB (vol. 2 p987): "Feed per Revolution — fz information is for side milling"
+    per_rev = "Feed per Revolution" in " ".join(" ".join(w[4] for w in ws) for _, ws in above)
     slot_note = "reduce fz by 20%" if re.search(r"slotting \(B\), reduce fz by 20%", " ".join(" ".join(w[4] for w in ws) for _, ws in lines)) else ""
 
     # rows: group number near the left, then engagement, vc min-max per column, "fz", fz per diameter
@@ -134,7 +141,7 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
         if texts and texts[0] in ("NOTE:",) or y > 780:
             break
         for w in ws:
-            if len(w[4]) == 1 and w[4] in "PMKNSH" and 20 < w[0] < 66:
+            if len(w[4]) == 1 and w[4] in "PMKNSHC" and 20 < w[0] < 66:
                 letters.append((y, w[4]))
         nw = next((w for w in ws if 60 < w[0] < 92 and re.fullmatch(r"\d", w[4])), None)     # right-hand pages sit further right
         if not nw or "fz" not in texts:
@@ -218,7 +225,7 @@ def _parse_endmill_table(page: pymupdf.Page, source: str, lines, title) -> Tuple
                         "tool_family": product or series, "operation": "; ".join(x for x in (stage[c], variants[c] and f"{variants[c]} reach", col_side[c]) if x),
                         "iso_group": letter, "material_code": f"{letter}{n}", "cmc_no": "", "material": f"Kennametal {letter}{n}",
                         "hardness": "", "hardness_hb": None, "application": "MILLING",
-                        "feed_type": "fz", "values_paired": False, "dc_min_mm": d, "dc_max_mm": d,
+                        "feed_type": "fn" if per_rev else "fz", "values_paired": False, "dc_min_mm": d, "dc_max_mm": d,
                         "fn_min_mm_rev": None, "fn_mid_mm_rev": num(fw[4]), "fn_max_mm_rev": None,
                         "vc_at_fn_min_m_min": vmin, "vc_at_fn_mid_m_min": vstart, "vc_at_fn_max_m_min": vmax,
                         "modifiers": {"ap_side_xD": eng[0] if len(eng) > 0 else None, "ae_side_xD": eng[1] if len(eng) > 1 else None,
@@ -557,7 +564,7 @@ def _solid_drill_table(page: pymupdf.Page, source: str, lines) -> Tuple[List[Dic
         if y > 780:
             break
         for w in ws:
-            if len(w[4]) == 1 and w[4] in "PMKNSH" and 20 < w[0] < 66:
+            if len(w[4]) == 1 and w[4] in "PMKNSHC" and 20 < w[0] < 66:
                 letters.append((y, w[4]))
         nw = next((w for w in ws if 60 < w[0] < 85 and re.fullmatch(r"\d", w[4])), None)
         if nw and "mm/r" in [w[4] for w in ws]:

@@ -96,9 +96,11 @@ GROUPS = {
                   ("Ingersoll", "group", "Plastics")] + _VDI("29") + _ALL_NM,
     "fibre_composite": [("Kennametal", "group", "N5"), ("Widia", "group", "N5"), ("Seco Tools", "SMG", "TS3")]
                        + _VDI("29") + _ALL_NM + _NIAGARA("GRP"),
-    "carbon_composite": [("Kennametal", "group", "N6"), ("Widia", "group", "N6"), ("Seco Tools", "SMG", "TS2")]
+    "carbon_composite": [("Kennametal", "group", "N6"), ("Widia", "group", "N6"), ("Kennametal", "group", "C1"),
+                         ("Widia", "group", "C1"), ("Seco Tools", "SMG", "TS2")]
                         + _VDI("29") + _ALL_NM + _NIAGARA("CFRP THERMOSET"),
-    "tp_carbon_composite": [("Kennametal", "group", "N6"), ("Widia", "group", "N6"), ("Seco Tools", "SMG", "TP2")]
+    "tp_carbon_composite": [("Kennametal", "group", "N6"), ("Widia", "group", "N6"), ("Kennametal", "group", "C1"),
+                            ("Widia", "group", "C1"), ("Seco Tools", "SMG", "TP2")]
                            + _VDI("29") + _ALL_NM + _NIAGARA("CFRP THERMOPLAST"),
     "tp_glass_composite": [("Kennametal", "group", "N5"), ("Widia", "group", "N5"), ("Seco Tools", "SMG", "TP3")]
                           + _VDI("29") + _ALL_NM,
@@ -126,14 +128,14 @@ WHY = {
                  "VDI 29 (duroplastics)",
     "fibre_composite": "glass-fibre plastic: Kennametal / WIDIA N5 (fibreglass), Seco TS3 (thermosetting glass-fibre), "
                        "VDI 29 (fibre plastics)",
-    "carbon_composite": "CFRP: Kennametal / WIDIA N6 (carbon, graphite composites, CFRP), Seco TS2 (thermosetting "
+    "carbon_composite": "CFRP: Kennametal / WIDIA N6 (carbon, graphite composites, CFRP) and C1 (CFRP), Seco TS2 (thermosetting "
                         "carbon-fibre), VDI 29 (fibre plastics)",
     "graphite": "graphite: Kennametal / WIDIA N6, Sandvik O7.0.S.UT (graphite), Niagara graphite",
     "hard_rubber": "hard rubber: Kennametal / WIDIA N5 (rubbers), VDI 30 (hard rubber)",
     "ferritic_malleable": "ferritic malleable iron: Sandvik K1.1.C.NS / CMC 07.1 (ferritic, short chipping), VDI 19 "
                           "(malleable ferritic), Hertel malleable ferritic; Kennametal / WIDIA K2, Seco K3 as for "
                           "EN-GJMB-350-10",
-    "tp_carbon_composite": "carbon-fibre thermoplastic: Kennametal / WIDIA N6 (CFRP), Seco TP2 (thermoplastic "
+    "tp_carbon_composite": "carbon-fibre thermoplastic: Kennametal / WIDIA N6 (CFRP) and C1, Seco TP2 (thermoplastic "
                            "carbon-fibre), VDI 29 (fibre plastics), Niagara CFRP thermoplast",
     "tp_glass_composite": "glass-fibre thermoplastic: Kennametal / WIDIA N5 (fibreglass), Seco TP3 (thermoplastic "
                           "glass-fibre), VDI 29 (fibre plastics)",
@@ -144,6 +146,13 @@ WHY = {
     "high_si_aluminium": "cast aluminium, Si > 16 %: Kennametal / WIDIA N3 (high-silicon), Seco N3 (Si > 16 %), "
                          "Sandvik N1.4.C.NS (Si >= 13 %), VDI 25 (Si > 12 %)",
 }
+# Kennametal / WIDIA "C" groups (CFRP Materials), Kennametal Master Catalog 2018 Vol. 2 p. 1889 and WIDIA Master
+# Catalog 2022 p. 1250: no strength or hardness printed. C1 is CFRP itself (and CFRP stacked on CFRP); C2-C5 are
+# CFRP stacked on a metal, so no single material belongs to them and they carry no material codes.
+C_GROUPS = [("C1", "CFRP, CFRP/CFRP"), ("C2", "CFRP/Non-Ferrous"), ("C3", "CFRP/High-Temp"),
+            ("C4", "CFRP/Stainless Steel"), ("C5", "CFRP/Non-Ferrous/High-Temp")]
+C_GROUP_SOURCES = {"Kennametal": "Kennametal Master Catalog 2018 Vol. 2 Rotating Tools (metric), p. 1889",
+                   "Widia": "WIDIA Master Catalog 2022 (metric), p. 1250"}
 STANDARD_SOURCE = "crosswalk (brand group descriptions, materials no brand lists)"
 
 
@@ -191,7 +200,12 @@ def main() -> None:
         print(r["wnr"], "|", r["din_en"], "|", r["uns"], "|", r["search_text"][:90])
     if dry:
         return
-    upsert_rows(get_supabase(), "materials", rows, ["wnr"])
+    db = get_supabase()
+    upsert_rows(db, "materials", rows, ["wnr"])
+    upsert_rows(db, "brand_material_groups",
+                [{"brand": brand, "scheme": "group", "code": code, "name": name, "tensile_mpa": "", "hardness_hb": "",
+                  "hardness_hrc": "", "source": src} for brand, src in C_GROUP_SOURCES.items() for code, name in C_GROUPS],
+                ["brand", "scheme", "code"])
 
 
 if __name__ == "__main__":
