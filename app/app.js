@@ -930,6 +930,11 @@
   const SHAPES = { C: "80° rhombic", D: "55° rhombic", E: "75° rhombic", K: "55° parallelogram", L: "rectangle", M: "86° rhombic",
     R: "round", S: "square", T: "triangle", V: "35° rhombic", W: "80° trigon" };
   const SHAPE_ORDER = ["C", "D", "W", "T", "S", "V", "R"];
+  const GRADE_TYPES = ["CVD coated carbide", "PVD coated carbide", "Uncoated carbide", "Cermet", "Ceramic", "CBN", "PCD"];
+  const STD_RADII = [0.1, 0.2, 0.4, 0.8, 1.2, 1.6, 2.4, 3.2];     // ISO corner radii offered in the menu
+  const FILTER_KEYS = ["shape", "re", "cut", "gtype", "grade"];
+  const FILTER_LABEL = { shape: "Insert shape", re: "Corner radius", cut: "Cut", gtype: "Grade type", grade: "Grade" };
+  const FILTER_ANY = { shape: "Any shape", re: "Any radius", cut: "Any cut", gtype: "Any type", grade: "All grades" };
   async function speedsView(wnr, q, alive) {
     view.replaceChildren(h("p", { class: "loading", text: "Loading…" }));
     const app = q.get("app") || "GENERAL TURNING";
@@ -978,48 +983,72 @@
       const target = engTarget(q);
       let list = milling ? applyEngagement(rows, R_REC, target) : rows;
       const turning = TURN_APPS.has(app);
-      // insert shapes (general turning): the shape letters each grade is sold in, for the shape menu and filter
+      // turning: each grade's type and the inserts it is sold in as [shape, corner radius, cut], for the menus
       const keyOf = (r) => r.brand + "|" + r.grade;
       const allKeys = [...new Map(list.map((r) => [keyOf(r), { brand: r.brand, grade: r.grade }])).values()];
-      const shapesOf = new Map();
-      if (app === "GENERAL TURNING" && allKeys.length) {
-        (await api("grade_shapes", { p_application: app, p_picks: allKeys }).catch(() => [])).forEach((x) => shapesOf.set(x.brand + "|" + x.grade, x.shapes || []));
+      const facets = new Map();
+      if (turning && allKeys.length) {
+        (await api("grade_facets", { p_application: app, p_picks: allKeys }).catch(() => [])).forEach((x) => facets.set(x.brand + "|" + x.grade, x));
         if (!alive()) return;
       }
-      const shapeList = [...new Set([...shapesOf.values()].flat())].sort((a, b) => (SHAPE_ORDER.indexOf(a) + 1 || 99) - (SHAPE_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b));
+      const combos = [...facets.values()].flatMap((x) => x.combos || []);
+      const uniq = (xs) => [...new Set(xs.filter((x) => x != null && x !== ""))];
+      const opts = {
+        shape: uniq(combos.map((c) => c[0])).sort((a, b) => (SHAPE_ORDER.indexOf(a) + 1 || 99) - (SHAPE_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b)),
+        re: uniq(combos.map((c) => c[1] != null && STD_RADII.includes(+c[1]) ? String(+c[1]) : null)).sort((a, b) => a - b),
+        cut: CUTS.filter((c) => combos.some((x) => x[2] === c)),
+        gtype: GRADE_TYPES.filter((t) => [...facets.values()].some((x) => x.grade_type === t)),
+        grade: [...new Map(list.map((r) => [keyOf(r), r])).values()].sort((a, b) => (a.brand < b.brand ? -1 : a.brand > b.brand ? 1 : 0) || a.grade.localeCompare(b.grade)).map(keyOf)
+      };
       const bp = turning && list.length ? await api("best_picks", { p_wnr: wnr, p_application: app, p_hrc: hrc }).catch(() => []) : [];
       if (!alive()) return;
       const iso = new Map(bp.map((p) => [p.brand, p.iso_group]));
-      // sort, shape and how many rows are shown change on the page itself (no reload); the address keeps them
+      // sort, filters and how many rows are shown change on the page itself (no reload); the address keeps them
       let sort = SORTS[q.get("sort")] ? q.get("sort") : "fit";
-      let shape = shapeList.includes(q.get("shape")) ? q.get("shape") : "";
+      const F = {};
+      for (const k of FILTER_KEYS) F[k] = opts[k].includes(q.get(k)) ? q.get(k) : "";
       let shown = PAGE;
-      const exCache = new Map();          // shape|brand|grade -> example inserts
-      const keepQ = () => { const n = new URLSearchParams(q); sort === "fit" ? n.delete("sort") : n.set("sort", sort); shape ? n.set("shape", shape) : n.delete("shape");
+      const exCache = new Map();          // shape|radius|brand|grade -> example inserts
+      const keepQ = () => { const n = new URLSearchParams(q); sort === "fit" ? n.delete("sort") : n.set("sort", sort);
+        for (const k of FILTER_KEYS) F[k] ? n.set(k, F[k]) : n.delete(k);
         q = n; history.replaceState(null, "", "#/" + ["m", wnr, "speeds"].map(encodeURIComponent).join("/") + "?" + n.toString()); };
+      const passes = (r) => {
+        if (F.grade && keyOf(r) !== F.grade) return false;
+        const fx = facets.get(keyOf(r));
+        if (F.gtype && (!fx || fx.grade_type !== F.gtype)) return false;
+        if (F.shape || F.re || F.cut) return !!fx && (fx.combos || []).some((c) =>
+          (!F.shape || c[0] === F.shape) && (!F.re || (c[1] != null && String(+c[1]) === F.re)) && (!F.cut || c[2] === F.cut));
+        return true;
+      };
       const tableBox = h("div", { class: "card tablebox" });
       const more = h("div", { class: "more-row" });
       const countEl = h("span", { class: "mono muted" });
       async function paint() {
         const mine = ++paintSeq;
-        let l = shape ? list.filter((r) => (shapesOf.get(keyOf(r)) || []).includes(shape)) : list.slice();
+        const l = list.filter(passes);
         if (SORTS[sort].prep) SORTS[sort].prep(l);
         l.sort(SORTS[sort].cmp);
         const page = l.slice(0, shown);
         if (turning && page.length) {
-          const need = [...new Map(page.filter((r) => !exCache.has(shape + "|" + keyOf(r))).map((r) => [keyOf(r), { brand: r.brand, grade: r.grade, iso: iso.get(r.brand) || null }])).values()];
+          const ck = (r) => F.shape + "|" + F.re + "|" + keyOf(r);
+          const need = [...new Map(page.filter((r) => !exCache.has(ck(r))).map((r) => [keyOf(r), { brand: r.brand, grade: r.grade, iso: iso.get(r.brand) || null }])).values()];
           if (need.length) {
-            const ex = await api("pick_inserts", Object.assign({ p_application: app, p_picks: need }, shape ? { p_shape: shape } : {})).catch(() => []);
+            const ex = await api("pick_inserts", Object.assign({ p_application: app, p_picks: need },
+              F.shape ? { p_shape: F.shape } : {}, F.re ? { p_radius: +F.re } : {})).catch(() => []);
             if (mine !== paintSeq || !alive()) return;
-            need.forEach((k) => exCache.set(shape + "|" + k.brand + "|" + k.grade, []));
-            ex.forEach((e) => exCache.set(shape + "|" + e.brand + "|" + e.grade, e.examples || []));
+            need.forEach((k) => exCache.set(F.shape + "|" + F.re + "|" + k.brand + "|" + k.grade, []));
+            ex.forEach((e) => exCache.set(F.shape + "|" + F.re + "|" + e.brand + "|" + e.grade, e.examples || []));
           }
-          fillRowFeeds(page, page.map((r) => ({ brand: r.brand, grade: r.grade, examples: exCache.get(shape + "|" + keyOf(r)) || [] })), app, iso, list);
+          // a chosen cut keeps that class's example insert where the grade has one
+          const exOf = (r) => { const e = exCache.get(ck(r)) || []; const c = F.cut ? e.filter((x) => x.class === F.cut) : e; return c.length ? c : e; };
+          fillRowFeeds(page, page.map((r) => ({ brand: r.brand, grade: r.grade, examples: exOf(r) })), app, iso, list);
           page.forEach((r) => { r._wnr = wnr; r._hrc = hrc; });
         }
         countEl.textContent = `${nf(page.length)} of ${nf(l.length)} rows`;
+        const any = FILTER_KEYS.some((k) => F[k]);
         tableBox.replaceChildren(page.length ? speedsTable(page, milling)
-          : h("p", { class: "empty", style: "margin:0;padding:16px", text: shape ? `No grade here is sold in ${SHAPES[shape] || shape} inserts. Choose another shape or "Any shape".` : "No rows for this filter." }));
+          : h("p", { class: "empty", style: "margin:0;padding:16px" }, any ? "No rows match these filters. " : "No rows for this filter.",
+              any ? h("button", { type: "button", class: "chip", text: "Clear filters", onclick: () => { FILTER_KEYS.forEach((k) => { F[k] = ""; if (sels[k]) sels[k].value = ""; }); shown = PAGE; keepQ(); paint(); } }) : null));
         const left = l.length - page.length;
         more.replaceChildren(left > 0 ? h("button", { type: "button", class: "chip more-btn", text: `Show next ${Math.min(PAGE, left)}`,
           onclick: () => { shown += PAGE; paint(); } }) : null);
@@ -1028,9 +1057,22 @@
       const sortSel = h("select", { id: "sort" }, Object.entries(SORTS).map(([k, v]) => h("option", { value: k, text: v.label })));
       sortSel.value = sort;
       sortSel.addEventListener("change", () => { sort = sortSel.value; shown = PAGE; keepQ(); paint(); });
-      const shapeSel = shapeList.length ? h("select", { id: "shape" }, h("option", { value: "", text: "Any shape" }),
-        shapeList.map((x) => h("option", { value: x, text: SHAPES[x] ? `${x} · ${SHAPES[x]}` : x }))) : null;
-      if (shapeSel) { shapeSel.value = shape; shapeSel.addEventListener("change", () => { shape = shapeSel.value; shown = PAGE; keepQ(); paint(); }); }
+      // one dropdown per filter that has something to choose from
+      const optText = {
+        shape: (x) => SHAPES[x] ? `${x} · ${SHAPES[x]}` : x,
+        re: (x) => `${len(+x, 2)} ${lenUnit()}`,
+        cut: (x) => cap(x), gtype: (x) => x,
+        grade: (k) => { const [b, g] = k.split("|"); return brand ? g : `${g} · ${brandShort(b)}`; }
+      };
+      const sels = {};
+      for (const k of FILTER_KEYS) {
+        if (opts[k].length < (k === "grade" ? 2 : 1)) continue;
+        const sel = h("select", { id: "f-" + k }, h("option", { value: "", text: FILTER_ANY[k] }), opts[k].map((x) => h("option", { value: x, text: optText[k](x) })));
+        sel.value = F[k];
+        sel.addEventListener("change", () => { F[k] = sel.value; shown = PAGE; keepQ(); paint(); });
+        sels[k] = sel;
+      }
+      const filterFields = FILTER_KEYS.filter((k) => sels[k]).map((k) => h("div", { class: "field" }, h("label", { for: "f-" + k, class: "label", text: FILTER_LABEL[k] }), sels[k]));
       const brandSel = h("select", { id: "brand" }, h("option", { value: "", text: "All brands" }),
         brands.map((b) => h("option", { value: b, text: brandShort(b) + (have.has(b) ? "" : " (no data)") })));
       brandSel.value = brand;
@@ -1047,10 +1089,10 @@
         h("section", { class: "card filters f-grid", "aria-label": "Filters" },
           conditionBar(m, hrc, (v) => setQ("hrc", v ? String(v) : null)),
           h("div", { class: "field" }, h("label", { for: "app", class: "label", text: "Operation" }),
-            (() => { const s = h("select", { id: "app" }, apps.map((a) => h("option", { value: a, text: APPS[a] }))); s.value = app; s.addEventListener("change", () => { const n = new URLSearchParams(q); n.set("app", s.value); n.delete("brand"); n.delete("shape"); go(["m", wnr, "speeds"], n); }); return s; })()),
+            (() => { const s = h("select", { id: "app" }, apps.map((a) => h("option", { value: a, text: APPS[a] }))); s.value = app; s.addEventListener("change", () => { const n = new URLSearchParams(q); n.set("app", s.value); n.delete("brand"); FILTER_KEYS.forEach((k) => n.delete(k)); go(["m", wnr, "speeds"], n); }); return s; })()),
           h("div", { class: "field" }, h("label", { for: "brand", class: "label", text: "Brand" }), brandSel),
           h("div", { class: "field" }, h("label", { for: "sort", class: "label", text: "Sort by" }), sortSel),
-          shapeSel ? h("div", { class: "field" }, h("label", { for: "shape", class: "label", text: "Insert shape" }), shapeSel) : null,
+          filterFields,
           ["GENERAL TURNING", "PARTING AND GROOVING", "THREAD TURNING"].includes(app) ? null : h("div", { class: "field" }, h("label", { for: "dia", class: "label", text: `Tool diameter (${lenUnit()})` }), diaInput),
           h("label", { class: "check" }, (() => { const c = h("input", { type: "checkbox" }); c.checked = est; c.addEventListener("change", () => setQ("est", c.checked ? null : "0")); return c; })(), "Include estimates")),
         hardNote(hrc),
