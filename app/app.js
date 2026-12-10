@@ -1191,7 +1191,9 @@
           h("td", { class: "c-tool" }, h("div", { text: r.tool_family }), h("div", { class: "small muted", text: [r.operation, band].filter(Boolean).join(" · ") }),
             milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null,
             r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null,
-            r.modifiers && r.modifiers.grade_level ? h("div", { class: "small muted", text: `Speeds the catalog prints for grade ${r.grade}; its table doesn't name this insert's family.` }) : null),
+            r.modifiers && r.modifiers.grade_level ? h("div", { class: "small muted", text: r.modifiers.data_application
+              ? `Speeds the catalog prints for grade ${r.grade} under ${(APPS[r.modifiers.data_application] || r.modifiers.data_application).toLowerCase()}: it lists no ${(APPS[r.application] || r.application).toLowerCase()} speeds for this grade.`
+              : `Speeds the catalog prints for grade ${r.grade}; its table doesn't name this insert's family.` }) : null),
           h("td", { class: "num big c-vc", "data-label": `Start Vc · ${vcUnit()}`, text: r.vc_start_m_min != null ? String(vc(r.vc_start_m_min)) : "—" }),
           h("td", { class: "mono nowrap c-range", "data-label": `Vc range · ${vcUnit()}`, text: range }),
           feedCell(r, R_TOOL));
