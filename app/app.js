@@ -186,7 +186,20 @@
   }
   const isTimeout = (e) => /statement timeout|57014/.test(e.message);
   // a call cancelled by the statement timeout is tried twice more after a pause: it is usually load, not the query
-  async function api(fn, params, offset) {
+  // summaries the database keeps once worked out (page_cache): same answer, one row read after the first ask
+  const CACHED_FN = { material_overview: "material_overview_c", best_picks: "best_picks_c", brand_comparison: "brand_comparison_c" };
+  // answers already fetched in this visit: going back to a page, or a page asking what the last one did, is instant
+  const memo = new Map();
+  function api(fn, params, offset) {
+    const key = fn + "|" + JSON.stringify(params || {}) + "|" + (offset || 0);
+    if (memo.has(key)) return memo.get(key);
+    const p = apiRetry(CACHED_FN[fn] || fn, params, offset);
+    memo.set(key, p);
+    p.catch(() => memo.delete(key));        // a failed call is asked again next time
+    if (memo.size > 300) memo.delete(memo.keys().next().value);
+    return p;
+  }
+  async function apiRetry(fn, params, offset) {
     for (let tries = 0; ; tries++) {
       try { return await apiOnce(fn, params, offset); }
       catch (e) { if (!isTimeout(e) || tries >= 2) throw e; await new Promise((res) => setTimeout(res, 1500 * (tries + 1))); }
@@ -987,29 +1000,12 @@
     const setQ = (k, v) => { const n = new URLSearchParams(q); if (v === null || v === "") n.delete(k); else n.set(k, v); go(["m", wnr, "speeds"], n); };
     rerender = () => speedsView(wnr, q, alive);
     try {
-      const [m, ov] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr, p_hrc: hrc })]);
-      // the API returns at most 1000 rows per call: ask brand by brand when the operation has more
+      // the material, its overview and every row for the operation in one go (one call returns all rows as one value)
+      const [m, ov, all] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr, p_hrc: hrc }),
+        api("material_recommendations_all", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: brand || null, p_include_inferred: est, p_hrc: hrc })]);
       const appBrands = ov.filter((r) => r.application === app);
-      const total = appBrands.reduce((t, r) => t + r.rows_n, 0);
-      const MAX = 50000;                  // the function's own cap; its order is total, so pages don't overlap
-      // pages of 1000: the pages the overview's count calls for are asked at once, then more one by one
-      // until a short page (the count can be off: the diameter and estimate filters, a reload in between)
-      const ask = async (b, expect) => {
-        const get = (off) => limited(() => api("material_recommendations", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: b, p_include_inferred: est, max_rows: MAX, p_hrc: hrc }, off));
-        const n = Math.max(1, Math.min(Math.ceil(expect / 1000), MAX / 1000));
-        const pages = await Promise.all(Array.from({ length: n }, (_, i) => get(i * 1000)));
-        let out = pages.flat();
-        for (let off = n * 1000; pages[pages.length - 1].length === 1000 && off < MAX; off += 1000) {
-          const page = await get(off);
-          out = out.concat(page);
-          pages.push(page);
-        }
-        return out;
-      };
-      const count = (b) => appBrands.filter((r) => r.brand === b).reduce((t, r) => t + r.rows_n, 0);
       const brandEmpty = !!brand && !appBrands.some((r) => r.brand === brand);
-      const rows = brandEmpty ? [] : brand || total <= 1000 ? await ask(brand || null, brand ? count(brand) : total)
-        : (await Promise.all([...new Set(appBrands.map((r) => r.brand))].map((b) => ask(b, count(b))))).flat();
+      const rows = brandEmpty ? [] : all;
       if (!alive()) return;
       if (!m) { view.replaceChildren(h("div", { class: "error", text: `No material ${wnr}.` })); return; }
       rememberMaterial(m);
