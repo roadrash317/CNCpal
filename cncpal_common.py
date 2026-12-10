@@ -94,6 +94,9 @@ HAND_FIXES: List[Tuple[Dict[str, Any], Dict[str, Any], str]] = [
      {"vc_at_fn_min_m_min": 1100}, "C-2900-29 GC1025 cast aluminium: printed 110-1100-1100, reads 1100-1100-1100"),
     ({"brand": "Sandvik Coromant", "page": 355, "grade": "CC670", "material_code": "S2.0.Z.AN", "vc_at_fn_max_m_min": 20},
      {"vc_at_fn_max_m_min": 260}, "C-2900-27 CC670 nickel base: printed 385-315-20, reads 385-315-260"),
+    # Walter (checked by hand, approved)
+    ({"brand": "Walter", "page": 109, "grade": "WSM30S", "material_code": "P1", "vc_at_fn_max_m_min": 20},
+     {"vc_at_fn_max_m_min": 200}, "Technical Compendium Holemaking 2024 boring WSM30S P1: printed 220-20, reads 220-200"),
 ]
 
 
