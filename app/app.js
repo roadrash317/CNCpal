@@ -170,6 +170,11 @@
     return { name: m.wnr, label: wnrOf(m) ? "W.-Nr." : "designation" };
   }
 
+  // machinability % against C45 / 1045: easier materials score above 100 (aluminium ~300 %); shown as "100%+"
+  // with the true value in the note, while sorting and estimates keep using the real number
+  const ofRef = (v) => v > 100 ? `machines like ${Math.round(v)}% compared to C45 / 1045` : "of C45 / 1045";
+  const machPct = (v) => v == null ? "—" : v > 100 ? "100%+" : Math.round(v) + "%";
+
   async function api(fn, params, offset) {
     const r = await fetch(`${CFG.supabaseUrl}/rest/v1/rpc/${fn}` + (offset ? `?offset=${offset}` : ""), {
       method: "POST",
@@ -510,7 +515,7 @@
           h("div", { class: "res-sub", text: aka.join(" · ") || r.detail }),
           h("div", { class: "small muted" }, "Matched ", h("span", { class: "mono", style: "color:var(--ink);font-weight:600", text: r.matched_name }))),
         h("div", { class: "res-side" },
-          h("div", { class: "stat" }, h("b", { text: m && m.machinability_pct != null ? Math.round(m.machinability_pct) + "%" : "—" }), h("span", { text: "machinability" })),
+          h("div", { class: "stat" }, h("b", { text: machPct(m && m.machinability_pct) }), h("span", { text: "machinability" })),
           h("div", { class: "stat" }, h("b", { text: m && m.n_brands != null ? String(m.n_brands) : "—" }), h("span", { text: "brands rate it" }))));
     }
     const [brand, code] = [r.brand, r.label];
@@ -537,11 +542,11 @@
         h("dl", { class: "names" }, names.map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", { text: v }))))),
       h("div", { class: "mach" },
         h("span", { class: "label", text: "Machinability" }),
-        h("b", { text: m.machinability_pct != null ? Math.round(m.machinability_pct) + "%" : "—" }),
+        h("b", { text: machPct(m.machinability_pct) }),
         h("span", { class: "small muted", text: m.machinability_pct == null ? "Not enough data to compare with C45 / 1045."
           : m.machinability_basis === "inferred groups"
-          ? `of C45 / 1045, estimated: no brand lists this material by name, so this is the median of the ${m.n_brands} brand group${m.n_brands === 1 ? "" : "s"} CNCpal placed it in${m.family === "white_iron" ? " (white iron is hard as cast, so its hardened groups)" : ""}.`
-          : `of C45 / 1045, annealed / soft condition, median of ${m.n_brands} brand${m.n_brands === 1 ? "" : "s"}.` })));
+          ? `${ofRef(m.machinability_pct)}, estimated: no brand lists this material by name, so this is the median of the ${m.n_brands} brand group${m.n_brands === 1 ? "" : "s"} CNCpal placed it in${m.family === "white_iron" ? " (white iron is hard as cast, so its hardened groups)" : ""}.`
+          : `${ofRef(m.machinability_pct)}, annealed / soft condition, median of ${m.n_brands} brand${m.n_brands === 1 ? "" : "s"}.` })));
   }
 
   async function materialView(wnr, q, alive) {
@@ -640,7 +645,7 @@
             ? [h("b", { class: "mono", text: range(r.est_vc_low, r.est_vc_median, r.est_vc_high) }),
                estFeed ? h("span", { class: "small mono", text: estFeed }) : null,
                h("span", { class: "small muted", text: `from ${brandShort(r.brand)} group${srcs.length === 1 ? "" : "s"} ${srcs.slice(0, 4).join(", ")}${srcs.length > 4 ? ` +${srcs.length - 4}` : ""}` +
-                 (r.material_pct != null ? ` · material ${Math.round(r.material_pct)} %` : "") }),
+                 (r.material_pct != null ? ` · material ${machPct(r.material_pct)}` : "") }),
                r.est_calibration != null && Math.abs(r.est_calibration - 1) >= 0.01 ? h("span", { class: "small muted", text: `calibrated ×${(+r.est_calibration).toFixed(2)} to ${brandShort(r.brand)}'s catalog speeds for its other grades on this material` }) : null,
                r.est_held ? h("span", { class: "small", style: "color:var(--est-ink)", text: `held within ${settings.inch ? "98 SFM" : "30 m/min"} of the catalog value` }) : null,
                r.est_same_class === false ? h("span", { class: "small", style: "color:var(--est-ink)", text: "from a neighbouring ISO class: the brand prints this grade for none of its groups in this material's class" }) : null]
