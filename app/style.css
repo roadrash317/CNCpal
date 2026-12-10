@@ -28,6 +28,8 @@ main.wrap { padding-top: 32px; padding-bottom: 48px; display: flex; flex-directi
 .top { background: var(--head); color: var(--head-ink); border-bottom: 1px solid #33373B; }
 .top-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; padding-bottom: 12px; }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--head-ink); text-decoration: none; font-weight: 700; font-size: 20px; }
+.pageno { font: 500 13px "IBM Plex Mono", monospace; color: var(--head-ink); opacity: .75; border: 1px solid currentColor; border-radius: 6px; padding: 1px 6px; }
+.pageno:empty { display: none; }
 .brand svg { color: var(--logo); }
 .brand:hover { color: #FFFFFF; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
