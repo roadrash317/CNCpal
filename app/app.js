@@ -54,7 +54,7 @@
     "Widia": "https://www.widia.com/us/en/resources/catalogs-literature.html",
     "ISCAR": "https://www.iscar.com/en-hq/catalog",
     "Ingersoll": "https://www.ingersoll-imc.com/catalogs",
-    "Walter": "https://www.walter-tools.com",
+    "Walter": "https://www.walter-tools.com/en-us/search/downloads?r=%7B%22TibpContentSource%22:%5B%22Downloads%22%5D,%22TibpMetadataLanguage%22:%5B%22en-us%22%5D%7D",
     "Hertel": "https://www.mscdirect.com/products/hertel-products",
   };
   // the published name of each catalog stored under a file name (the database keeps the loader's file name)
