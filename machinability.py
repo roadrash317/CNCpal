@@ -25,7 +25,8 @@ Materials no brand lists by name get their % from the groups CNCpal placed them 
 with basis 'inferred groups'; one with no soft group at all (white iron, hard as cast) takes its soft value
 from its hardened groups.
 
-Afterwards the cutting_speed_summary view behind machinability_estimates / brand_comparison is refreshed.
+Afterwards the cutting_speed_summary view behind machinability_estimates / brand_comparison is refreshed, which
+also empties the site's saved answers (page_cache); run warm_cache.py next to refill them.
 
 Usage: python machinability.py [--dry-run]
 """
@@ -215,6 +216,8 @@ def main() -> None:
         db.table(table).delete().neq("brand" if table != "material_machinability" else "wnr", "").execute()
         upsert_rows(db, table, rows, key)
     db.rpc("refresh_cutting_speed_summary").execute()
+    print("Summary refreshed; the site's saved answers were cleared. Run `python warm_cache.py` to refill them "
+          "so first visits stay fast.")
 
 
 if __name__ == "__main__":
