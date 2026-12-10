@@ -233,3 +233,9 @@ a.bp-link:hover .bp-more { color: var(--accent-ink); }
 .chip.chip-none { color: var(--muted, inherit); border-style: dashed; }
 .chip.chip-none[aria-pressed="true"] { color: var(--sel-ink); border-style: solid; }
 .bp-card.bp-none { border-style: dashed; }
+
+/* speeds-table rows that open their insert's page */
+.rtable tr.row-link { cursor: pointer; }
+.rtable tr.row-link:hover, .rtable tr.row-link:focus-within { background: var(--hover); }
+.rtable .c-who a { color: var(--accent); text-decoration: none; }
+.rtable .c-who a:hover { text-decoration: underline; }
