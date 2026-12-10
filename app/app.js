@@ -306,7 +306,8 @@
     if (!raw.some((x) => x != null)) return h("td", { class: "mono nowrap c-feed", "data-label": "Feed", text: "—" });
     return h("td", { class: "nowrap c-feed", "data-label": "Feed" }, h("div", { class: "mono", text: `${ft} ${list(raw)} ${feedUnit(ft)}` }),
       r._calc ? h("div", { class: "calc", title: r._calc, text: "calculated" }) : null,
-      r._calc && R.feedType(r) !== "hex" ? h("div", { class: "small muted mono", text: `printed ${list(r._printedFeeds)}` }) : null);
+      r._calc && r._printedFeeds && R.feedType(r) !== "hex" ? h("div", { class: "small muted mono", text: `printed ${list(r._printedFeeds)}` }) : null,
+      r._win ? h("div", { class: "small muted", title: r._win, text: "chipbreaker window" }) : null);
   }
 
   // ---------- routing ----------
@@ -939,6 +940,16 @@
           || ((b.grade_fit_pct || 0) - (a.grade_fit_pct || 0)) || ((b.vc_typical_m_min || 0) - (a.vc_typical_m_min || 0)));
       }
       const shown = list.slice(0, 400);
+      if (TURN_APPS.has(app) && shown.length) {
+        // each grade's example inserts (full code) and their chipbreaker feed windows, for the code, link and feed
+        const bp = await api("best_picks", { p_wnr: wnr, p_application: app, p_hrc: hrc }).catch(() => []);
+        const iso = new Map(bp.map((p) => [p.brand, p.iso_group]));
+        const keys = [...new Map(shown.map((r) => [r.brand + "|" + r.grade, { brand: r.brand, grade: r.grade, iso: iso.get(r.brand) || null }])).values()];
+        const ex = await api("pick_inserts", { p_application: app, p_picks: keys }).catch(() => []);
+        if (!alive()) return;
+        fillRowFeeds(shown, ex, app, iso);
+        shown.forEach((r) => { r._wnr = wnr; r._hrc = hrc; });
+      }
       const setEng = (t) => { const n = new URLSearchParams(q); n.set("ae", String(t.ae)); n.set("ap", String(t.ap)); go(["m", wnr, "speeds"], n); };
       setView(
         h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/", text: "Search" }), h("span", { "aria-hidden": "true", text: "/" }),
@@ -968,6 +979,39 @@
         h("p", { class: "small muted", style: "margin:0;max-width:880px", text: "Where a catalog pairs each speed with a feed, the range reads speed at light · start · heavy feed. Where it gives only a speed window, the start is the middle of the window. Grade fit: the grade's speed relative to the brand's fastest grade for this material group (100% = fastest). Tables printed per tool diameter apply to the nearest printed size. A brand that prints nothing for this material and operation gets estimated rows (source: CNCpal machinability estimate): its printed rows for the same grade on its other material groups, speed scaled by machinability %, feeds as printed." }));
     } catch (err) { showError(view, err); }
   }
+  /* Speeds-table rows of turning operations: each grade's example inserts (r._examples, full code with grade,
+   * linked to the insert's page for that grade) and, where the catalog prints no feed, the feed filled in the
+   * order of the Best picks cards: the examples' chipbreaker windows, thread pitch, the median of the other
+   * brands' printed feeds in this table, else 0.2-0.6 x corner radius. */
+  function fillRowFeeds(rows, examples, app, iso) {
+    const ex = new Map(examples.map((e) => [e.brand + "|" + e.grade, e.examples || []]));
+    const per = new Map();     // brand -> printed [lo, hi] medians
+    for (const r of rows) if (!r.code_inferred && r.feed_type === "fn" && r.fn_min != null && r.fn_max != null)
+      (per.get(r.brand) || per.set(r.brand, []).get(r.brand)).push([r.fn_min, r.fn_max]);
+    for (const r of rows) {
+      const all = ex.get(r.brand + "|" + r.grade) || [];
+      r._examples = all;
+      if (r.fn_min != null || r.fn_mid != null || r.fn_max != null || r.feed_type !== "fn") continue;
+      const win = all.filter((e) => e.fn_min != null);
+      if (win.length) {
+        r._feeds = [Math.min(...win.map((e) => e.fn_min)), null, Math.max(...win.map((e) => e.fn_max))];
+        r._win = `catalog feed window of ${win.map((e) => e.chipbreaker).filter(Boolean).join(", ")}`;
+      } else if (app === "THREAD TURNING") {
+        r._pitch = true;
+      } else {
+        const others = [...per.entries()].filter(([b]) => b !== r.brand).map(([, l]) => [median(l.map((x) => x[0])), median(l.map((x) => x[1]))]);
+        if (others.length >= 2) {
+          r._feeds = [r3(median(others.map((x) => x[0]))), null, r3(median(others.map((x) => x[1])))];
+          r._calc = `calculated: median of ${others.length} other brands' catalog feeds for this material`;
+        } else {
+          const g = iso.get(r.brand), re = median(all.map((e) => e.corner_radius_mm)) || 0.8, f = ISO_FEED[g] || 1;
+          r._feeds = [r3(0.2 * re * f), null, r3(0.6 * re * f)];
+          r._calc = `calculated: 0.2–0.6 × corner radius ${re} mm${f !== 1 ? `, × ${f} for ISO ${g}` : ""}`;
+        }
+      }
+    }
+  }
+  const insertHref = (r, e) => withHrc(`#/t/${encodeURIComponent(r.brand)}/${encodeURIComponent(e.code)}?m=${encodeURIComponent(r._wnr || "")}&g=${encodeURIComponent(r.grade)}`, r._hrc);
   function speedsTable(rows, milling) {
     return h("table", { class: "rtable" },
       h("thead", {}, h("tr", {},
@@ -980,20 +1024,27 @@
         const range = r.vc_min_m_min != null && r.vc_max_m_min != null
           ? (paired ? `${vc(r.vc_min_m_min)} · ${vc(r.vc_mid_m_min)} · ${vc(r.vc_max_m_min)}` : `${vc(r.vc_min_m_min)} – ${vc(r.vc_max_m_min)}`) : r.vc_max_m_min != null ? `≤ ${vc(r.vc_max_m_min)}` : "—";
         const dia = r.dc_min_mm != null ? ` · Ø ${len(r.dc_min_mm)}${r.dc_max_mm != null && r.dc_max_mm !== r.dc_min_mm ? "–" + len(r.dc_max_mm) : ""} ${lenUnit()}` : "";
-        return h("tr", { class: r.code_inferred ? "estimate" : null },
-          h("th", { scope: "row", class: "c-who", style: "font-weight:400" }, h("div", { class: "small muted", text: brandShort(r.brand) }), h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade })),
+        const ex = r._examples || [];
+        const href = ex.length ? insertHref(r, ex[0]) : null;
+        const tr = h("tr", { class: [r.code_inferred ? "estimate" : "", href ? "row-link" : ""].filter(Boolean).join(" ") || null },
+          h("th", { scope: "row", class: "c-who", style: "font-weight:400" }, h("div", { class: "small muted", text: brandShort(r.brand) }),
+            ex.length ? h("a", { class: "mono", style: "font-weight:600;font-size:15px", href, text: ex[0].label }) : h("div", { class: "mono", style: "font-weight:600;font-size:15px", text: r.grade }),
+            ex.length > 1 ? h("div", { class: "small muted" }, "also ", ex.slice(1, 3).map((e, i) => [i ? ", " : "", h("a", { class: "mono", href: insertHref(r, e), text: e.label })]).flat()) : null),
           h("td", { class: "c-fit", "data-label": "Grade fit" }, r.grade_fit_pct != null ? h("div", { class: "fit" }, h("i", {}, h("b", { style: `width:${Math.round(r.grade_fit_pct)}%` })), h("span", { class: "mono small", text: Math.round(r.grade_fit_pct) + "%" })) : "—"),
-          h("td", { class: "c-mat" }, h("div", { class: "mono small", text: r.brand_material_code }), r.code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null,
-            h("div", { class: "small muted", text: (r.brand_material || "").slice(0, 60) })),
-          h("td", { class: "c-tool" }, h("div", { text: r.tool_family || APPS[r.application] }), h("div", { class: "small muted", text: (r.operation || "") + dia }),
+          h("td", { class: "c-mat" }, h("div", { class: "mono small", text: `${brandShort(r.brand)} material group ${r.brand_material_code}` }), r.code_inferred ? h("span", { class: "est", text: "ESTIMATE" }) : null,
+            h("div", { class: "small muted", text: (r.brand_material || "").replace(new RegExp("^" + String(r.brand_material_code).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s+"), "").slice(0, 60) })),
+          h("td", { class: "c-tool" }, h("div", { text: r.tool_family ? `Catalog table: ${r.tool_family}` : APPS[r.application] }), h("div", { class: "small muted", text: (r.operation || "") + dia }),
             milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null,
             r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null,
             r.modifiers && r.modifiers.machinability_estimate ? h("div", { class: "engnote", text: EST_NOTE }) : null),
           h("td", { class: "num big c-vc", "data-label": `Start Vc · ${vcUnit()}`, text: r.vc_typical_m_min != null ? String(vc(r.vc_typical_m_min)) : "—" }),
           h("td", { class: "mono nowrap c-range", "data-label": `Vc range · ${vcUnit()}`, text: range }),
-          feedCell(r, R_REC),
+          r._pitch ? h("td", { class: "mono nowrap c-feed", "data-label": "Feed", text: "= thread pitch" }) : feedCell(r, R_REC),
           h("td", { class: "small muted c-src" }, r.code_inferred || (r.modifiers && r.modifiers.machinability_estimate)
             ? `${r.source || ""}${r.page ? " p. " + r.page : ""}` : srcNote(r.brand, r.source, r.page)));
+        // the whole row opens the first example insert's page for this grade (links inside keep their own target)
+        if (href) tr.addEventListener("click", (e) => { if (!e.target.closest("a")) location.hash = href; });
+        return tr;
       })));
   }
 
