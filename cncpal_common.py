@@ -97,6 +97,15 @@ HAND_FIXES: List[Tuple[Dict[str, Any], Dict[str, Any], str]] = [
     # Walter (checked by hand, approved)
     ({"brand": "Walter", "page": 109, "grade": "WSM30S", "material_code": "P1", "vc_at_fn_max_m_min": 20},
      {"vc_at_fn_max_m_min": 200}, "Technical Compendium Holemaking 2024 boring WSM30S P1: printed 220-20, reads 220-200"),
+    ({"brand": "Walter", "page": 45, "grade": "WXP40", "material_code": "P6", "vc_at_fn_max_m_min": 130},
+     {"vc_at_fn_min_m_min": 130, "vc_at_fn_mid_m_min": 120, "vc_at_fn_max_m_min": 110},
+     "Technical Compendium Holemaking 2024 WXP40 P6: printed 120-110-130, aligned to fall with feed around the median 120"),
+    ({"brand": "Walter", "page": 49, "grade": "WXP40", "material_code": "P6", "vc_at_fn_max_m_min": 130},
+     {"vc_at_fn_min_m_min": 130, "vc_at_fn_mid_m_min": 120, "vc_at_fn_max_m_min": 110},
+     "Technical Compendium Holemaking 2024 WXP40 P6: printed 120-110-130, aligned to fall with feed around the median 120"),
+    ({"brand": "Walter", "page": 111, "grade": "WMP20S", "material_code": "P12", "vc_at_fn_max_m_min": 130},
+     {"vc_at_fn_min_m_min": 130, "vc_at_fn_mid_m_min": 125, "vc_at_fn_max_m_min": 110},
+     "Technical Compendium Holemaking 2024 WMP20S P12: printed 125-110-130, aligned to fall with feed around the median 125"),
 ]
 
 
