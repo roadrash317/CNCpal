@@ -1190,7 +1190,8 @@
           h("td", { class: "c-mat" }, h("div", { class: "mono small", text: r.material_code }), h("div", { class: "small muted", text: [(r.material || "").slice(0, 50), r.hardness].filter(Boolean).join(" · ") })),
           h("td", { class: "c-tool" }, h("div", { text: r.tool_family }), h("div", { class: "small muted", text: [r.operation, band].filter(Boolean).join(" · ") }),
             milling && r._engNote ? h("div", { class: "engnote", text: r._engNote }) : null,
-            r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null),
+            r.modifiers && r.modifiers.catalog_note ? h("div", { class: "small muted", text: "⚠ " + r.modifiers.catalog_note }) : null,
+            r.modifiers && r.modifiers.grade_level ? h("div", { class: "small muted", text: `Speeds the catalog prints for grade ${r.grade}; its table doesn't name this insert's family.` }) : null),
           h("td", { class: "num big c-vc", "data-label": `Start Vc · ${vcUnit()}`, text: r.vc_start_m_min != null ? String(vc(r.vc_start_m_min)) : "—" }),
           h("td", { class: "mono nowrap c-range", "data-label": `Vc range · ${vcUnit()}`, text: range }),
           feedCell(r, R_TOOL));
