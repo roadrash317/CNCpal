@@ -930,11 +930,10 @@
   const SHAPES = { C: "80° rhombic", D: "55° rhombic", E: "75° rhombic", K: "55° parallelogram", L: "rectangle", M: "86° rhombic",
     R: "round", S: "square", T: "triangle", V: "35° rhombic", W: "80° trigon" };
   const SHAPE_ORDER = ["C", "D", "W", "T", "S", "V", "R"];
-  const GRADE_TYPES = ["CVD coated carbide", "PVD coated carbide", "Uncoated carbide", "Cermet", "Ceramic", "CBN", "PCD"];
   const STD_RADII = [0.1, 0.2, 0.4, 0.8, 1.2, 1.6, 2.4, 3.2];     // ISO corner radii offered in the menu
-  const FILTER_KEYS = ["shape", "re", "cut", "gtype", "grade"];
-  const FILTER_LABEL = { shape: "Insert shape", re: "Corner radius", cut: "Cut", gtype: "Grade type", grade: "Grade" };
-  const FILTER_ANY = { shape: "Any shape", re: "Any radius", cut: "Any cut", gtype: "Any type", grade: "All grades" };
+  const FILTER_KEYS = ["shape", "re", "cut"];
+  const FILTER_LABEL = { shape: "Insert shape", re: "Corner radius", cut: "Cut" };
+  const FILTER_ANY = { shape: "Any shape", re: "Any radius", cut: "Any cut" };
   async function speedsView(wnr, q, alive) {
     view.replaceChildren(h("p", { class: "loading", text: "Loading…" }));
     const app = q.get("app") || "GENERAL TURNING";
@@ -983,7 +982,7 @@
       const target = engTarget(q);
       let list = milling ? applyEngagement(rows, R_REC, target) : rows;
       const turning = TURN_APPS.has(app);
-      // turning: each grade's type and the inserts it is sold in as [shape, corner radius, cut], for the menus
+      // turning: the inserts each grade is sold in as [shape, corner radius, cut], for the menus
       const keyOf = (r) => r.brand + "|" + r.grade;
       const allKeys = [...new Map(list.map((r) => [keyOf(r), { brand: r.brand, grade: r.grade }])).values()];
       const facets = new Map();
@@ -996,9 +995,7 @@
       const opts = {
         shape: uniq(combos.map((c) => c[0])).sort((a, b) => (SHAPE_ORDER.indexOf(a) + 1 || 99) - (SHAPE_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b)),
         re: uniq(combos.map((c) => c[1] != null && STD_RADII.includes(+c[1]) ? String(+c[1]) : null)).sort((a, b) => a - b),
-        cut: CUTS.filter((c) => combos.some((x) => x[2] === c)),
-        gtype: GRADE_TYPES.filter((t) => [...facets.values()].some((x) => x.grade_type === t)),
-        grade: [...new Map(list.map((r) => [keyOf(r), r])).values()].sort((a, b) => (a.brand < b.brand ? -1 : a.brand > b.brand ? 1 : 0) || a.grade.localeCompare(b.grade)).map(keyOf)
+        cut: CUTS.filter((c) => combos.some((x) => x[2] === c))
       };
       const bp = turning && list.length ? await api("best_picks", { p_wnr: wnr, p_application: app, p_hrc: hrc }).catch(() => []) : [];
       if (!alive()) return;
@@ -1013,9 +1010,7 @@
         for (const k of FILTER_KEYS) F[k] ? n.set(k, F[k]) : n.delete(k);
         q = n; history.replaceState(null, "", "#/" + ["m", wnr, "speeds"].map(encodeURIComponent).join("/") + "?" + n.toString()); };
       const passes = (r) => {
-        if (F.grade && keyOf(r) !== F.grade) return false;
         const fx = facets.get(keyOf(r));
-        if (F.gtype && (!fx || fx.grade_type !== F.gtype)) return false;
         if (F.shape || F.re || F.cut) return !!fx && (fx.combos || []).some((c) =>
           (!F.shape || c[0] === F.shape) && (!F.re || (c[1] != null && String(+c[1]) === F.re)) && (!F.cut || c[2] === F.cut));
         return true;
@@ -1061,12 +1056,11 @@
       const optText = {
         shape: (x) => SHAPES[x] ? `${x} · ${SHAPES[x]}` : x,
         re: (x) => `${len(+x, 2)} ${lenUnit()}`,
-        cut: (x) => cap(x), gtype: (x) => x,
-        grade: (k) => { const [b, g] = k.split("|"); return brand ? g : `${g} · ${brandShort(b)}`; }
+        cut: (x) => cap(x)
       };
       const sels = {};
       for (const k of FILTER_KEYS) {
-        if (opts[k].length < (k === "grade" ? 2 : 1)) continue;
+        if (!opts[k].length) continue;
         const sel = h("select", { id: "f-" + k }, h("option", { value: "", text: FILTER_ANY[k] }), opts[k].map((x) => h("option", { value: x, text: optText[k](x) })));
         sel.value = F[k];
         sel.addEventListener("change", () => { F[k] = sel.value; shown = PAGE; keepQ(); paint(); });
