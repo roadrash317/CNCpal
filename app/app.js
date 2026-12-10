@@ -1098,6 +1098,7 @@
       const sp = grade ? sp0.filter((r) => r.grade === grade) : sp0;
       const withGrade = (g) => { const n = new URLSearchParams(q); if (g) n.set("g", g); else n.delete("g"); return n; };
       const est = sp.some((r) => r.code_inferred);
+      const estimateNote = h("p", { class: "note-est", hidden: true });
       const milling = sp.some((r) => r.application === "MILLING");
       const target = engTarget(q);
       const rowsShown = milling ? applyEngagement(sp, R_TOOL, target).sort((a, b) =>
@@ -1145,7 +1146,20 @@
         sp.length ? h("div", { class: "card tablebox" }, toolTable(rowsShown, milling))
           : h("p", { class: "card empty", text: hrc
             ? (hrc >= 40 ? `No catalog speeds for this tool in ${mname} hardened to ${hrc} HRC: brands print hardened speeds mostly for CBN, ceramic and hard-milling grades.` : `No catalog speeds for this tool in ${mname}, ${condLabel(hrc)}.`)
-            : `No catalog speeds for this tool in ${mname}: the brand prints none for this tool family and material, or the tool isn't sold in a grade for it.` })]);
+            : `No catalog speeds for this tool in ${mname}: the brand prints none for this tool family and material, or the tool isn't sold in a grade for it.` }),
+        !sp.length && grade ? estimateNote : null]);
+      // a grade with no catalog speeds for this material: the material page's figure for it is an estimate
+      if (!sp.length && grade && !choosing) {
+        const app = (t.applications || [])[0];
+        const mr = app ? await api("material_recommendations", { p_wnr: wnr, p_application: app, p_brand: brand, p_include_inferred: true, max_rows: 2000, p_hrc: hrc }).catch(() => []) : [];
+        const mine = mr.filter((r) => r.grade === grade);
+        if (alive() && mine.length && mine.every((r) => r.modifiers && r.modifiers.machinability_estimate)) {
+          const v = median(mine.map((r) => r.vc_typical_m_min));
+          estimateNote.replaceChildren(h("span", { text: `${brandShort(brand)} prints no ${(APPS[app] || app).toLowerCase()} speeds for ${grade} in ${mname}. The ${v != null ? vc(v) + " " + vcUnit() + " " : ""}figure on the material's speeds table is CNCpal's machinability estimate: the speeds ${brandShort(brand)} prints for ${grade} on its other material groups, scaled by machinability %. ` }),
+            h("a", { href: withHrc(`#/m/${encodeURIComponent(wnr)}/speeds?app=${encodeURIComponent(app)}&brand=${encodeURIComponent(brand)}`, hrc), text: "See the estimate" }));
+          estimateNote.hidden = false;
+        }
+      }
     } catch (err) { showError(view, err); }
   }
   // "Which grade?": one card per grade with its start speed and feed in the chosen material
