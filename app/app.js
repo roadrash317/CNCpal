@@ -172,7 +172,7 @@
 
   // machinability % against C45 / 1045: easier materials score above 100 (aluminium ~300 %); shown as "100%+"
   // with the true value in the note, while sorting and estimates keep using the real number
-  const ofRef = (v) => v > 100 ? `machines faster than C45 / 1045 (${Math.round(v)}% of its speed)` : "of C45 / 1045";
+  const ofRef = (v) => v > 100 ? `machines like ${Math.round(v)}% compared to C45 / 1045` : "of C45 / 1045";
   const machPct = (v) => v == null ? "—" : v > 100 ? "100%+" : Math.round(v) + "%";
 
   async function api(fn, params, offset) {
