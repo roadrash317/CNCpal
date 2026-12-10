@@ -54,6 +54,7 @@
     "Widia": "https://www.widia.com/us/en/resources/catalogs-literature.html",
     "ISCAR": "https://www.iscar.com/en-hq/catalog",
     "Ingersoll": "https://www.ingersoll-imc.com/catalogs",
+    "Walter": "https://www.walter-tools.com",
     "Hertel": "https://www.mscdirect.com/products/hertel-products",
   };
   // the published name of each catalog stored under a file name (the database keeps the loader's file name)
@@ -91,7 +92,7 @@
       url ? [" ", h("a", { href: url, target: "_blank", rel: "noopener", title: where ? `Brand catalog page. Look for ${where}` : null, text: "Click for source" })] : null);
   }
   // Every brand in the database, so each one can be chosen even for an operation it has no data for
-  const ALL_BRANDS = ["Sandvik Coromant", "Seco Tools", "Kennametal", "ISCAR", "Widia", "Ingersoll", "Hertel"];
+  const ALL_BRANDS = ["Sandvik Coromant", "Seco Tools", "Kennametal", "ISCAR", "Widia", "Walter", "Ingersoll", "Hertel"];
   const NO_TOOLS = "No tools are available for this type of machining.";
   const allBrands = (have) => [...ALL_BRANDS, ...[...have].filter((b) => !ALL_BRANDS.includes(b)).sort()];
 

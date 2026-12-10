@@ -40,7 +40,7 @@ from infer_material_codes import fetch_all
 REFERENCE_WNR = "1.0503"
 MIN_COMPARISONS = 10
 SCHEMES = {"Kennametal": "group", "Seco Tools": "SMG", "Widia": "group", "ISCAR": "group",
-           "Ingersoll": "group", "Hertel": "group"}
+           "Ingersoll": "group", "Hertel": "group", "Walter": "group"}
 INFERRED_REFERENCE = ("Ingersoll", "Hertel")   # no material list: reference group inferred
 
 Code = Tuple[str, str, str]   # (brand, scheme, code)
