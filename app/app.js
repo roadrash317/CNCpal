@@ -349,6 +349,10 @@
     const token = ++renderToken;
     const { parts, q } = parseHash();
     const alive = () => token === renderToken;
+    // a number per page, shown by the logo, so a problem can be reported as "on page 4"
+    const page = parts[0] === "m" && parts[1] ? (parts[2] === "speeds" ? 4 : parts[2] === "best" ? 3 : 2)
+      : parts[0] === "t" && parts[1] && parts[2] ? 5 : 1;
+    document.getElementById("pageno").textContent = "Page " + page;
     if (parts[0] === "m" && parts[1] && parts[2] === "speeds") return speedsView(parts[1], q, alive);
     if (parts[0] === "m" && parts[1] && parts[2] === "best") return bestView(parts[1], q, alive);
     if (parts[0] === "m" && parts[1]) return materialView(parts[1], q, alive);
