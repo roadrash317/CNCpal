@@ -1248,11 +1248,14 @@
             h("h1", { id: "tool", text: grade && !t.code.includes(grade) ? `${t.code} ${grade}` : t.code }),
             h("p", { class: "muted", style: "margin:0", text: t.product_family || "" }),
             h("dl", { class: "names" },
-              // every grade the tool is sold in, as a link: switch grade here instead of going back to the grade cards
-              grade ? h("div", { class: "grade-row" }, h("dt", { text: grades.length > 1 ? `Grade · ${grades.length} sold` : "Grade" }),
-                  h("dd", { class: "grade-links" }, (grades.length > 1 ? grades : [grade]).map((g) => g === grade
-                    ? h("span", { class: "grade-link mono", "aria-current": "true", text: g })
-                    : h("a", { class: "grade-link mono", href: "#/t/" + encodeURIComponent(brand) + "/" + encodeURIComponent(code) + "?" + withGrade(g), text: g }))))
+              // every grade the tool is sold in, in a dropdown: switch grade here instead of going back to the grade cards
+              grade ? h("div", { class: "grade-row" }, h("dt", {}, h("label", { for: "grade-sel", text: grades.length > 1 ? `Grade · ${grades.length} sold` : "Grade" })),
+                  h("dd", {}, grades.length > 1 ? (() => {
+                    const sel = h("select", { id: "grade-sel", class: "grade-sel mono" }, grades.map((g) => h("option", { value: g, text: g })));
+                    sel.value = grade;
+                    sel.addEventListener("change", () => go(["t", brand, code], withGrade(sel.value)));
+                    return sel;
+                  })() : h("span", { class: "mono", text: grade })))
                 : h("div", {}, h("dt", { text: "Sold in" }), h("dd", { style: "font-size:15px", text: grades.join(", ") || "—" })),
               h("div", {}, h("dt", { text: "Diameter" }), h("dd", { text: t.dc_min_mm != null ? `${len(t.dc_min_mm)} ${lenUnit()}` : "—" })))),
           h("div", { class: "window" },

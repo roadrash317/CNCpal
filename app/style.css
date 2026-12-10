@@ -242,13 +242,10 @@ a.bp-link:hover .bp-more { color: var(--accent-ink); }
 .rtable .c-who a { color: var(--accent); text-decoration: none; }
 .rtable .c-who a:hover { text-decoration: underline; }
 
-/* tool page: the grades a tool is sold in, as links; the current one filled */
+/* tool page: the grades a tool is sold in, as a dropdown */
 .names .grade-row { grid-column: 1 / -1; }
-.grade-links { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; }
-.grade-link { font-size: 17px; font-weight: 600; padding: 6px 12px; min-height: 36px; display: inline-flex; align-items: center;
-  border: 1px solid var(--line); border-radius: 8px; color: var(--ink); text-decoration: none; background: var(--card); }
-a.grade-link:hover { border-color: var(--ink); }
-.grade-link[aria-current] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.grade-sel { min-height: 44px; min-width: 180px; margin-top: 4px; border: 1px solid var(--field-line); border-radius: 8px; padding: 0 12px;
+  font: 600 17px 'IBM Plex Mono', monospace; background: var(--card); color: var(--ink); }
 
 /* speeds page: "Show next 20" under the table */
 .more-row { display: flex; justify-content: center; }
