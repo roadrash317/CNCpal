@@ -130,10 +130,12 @@
   const withHrc = (url, hrc) => hrc ? url + (url.includes("?") ? "&" : "?") + "hrc=" + hrc : url;
   function conditionBar(m, hrc, pick) {
     if (!m || !HARDENABLE.has(m.family)) return null;
-    return h("div", { class: "field" }, h("span", { class: "label", id: "condl", text: "Condition" }),
-      h("div", { class: "chips", role: "group", "aria-labelledby": "condl" },
-        [null, ...stepsFor(m.family)].map((v) => h("button", { type: "button", class: "chip", "aria-pressed": String(hrc === v),
-          text: v === AGED ? "Aged (STA)" : v ? `${v} HRC` : "As supplied", onclick: () => pick(v) }))));
+    // one dropdown instead of a row of buttons per hardness step
+    const sel = h("select", { id: "cond" }, [null, ...stepsFor(m.family)].map((v) =>
+      h("option", { value: v == null ? "" : String(v), text: v === AGED ? "Aged (STA)" : v ? `${v} HRC` : "As supplied" })));
+    sel.value = hrc == null ? "" : String(hrc);
+    sel.addEventListener("change", () => pick(sel.value === "" ? null : (isNaN(+sel.value) ? sel.value : +sel.value)));
+    return h("div", { class: "field" }, h("label", { for: "cond", class: "label", text: "Condition" }), sel);
   }
   const hardNote = (hrc) => !hrc ? null : h("p", { class: "small muted", style: "margin:0;max-width:880px",
     text: hrc === AGED
@@ -301,8 +303,14 @@
     ae.addEventListener("change", commit); ap.addEventListener("change", commit);
     return h("section", { class: "card engage", "aria-labelledby": "eng-h" },
       h("div", { class: "engage-head" }, h("h2", { id: "eng-h", text: "Engagement" }),
-        h("div", { class: "chips" }, ENG_PRESETS.map((p) => h("button", { type: "button", class: "chip",
-          "aria-pressed": String(Math.abs(p.ae - target.ae) < 0.005 && Math.abs(p.ap - target.ap) < 0.01), text: p.label, onclick: () => onChange({ ae: p.ae, ap: p.ap }) })))),
+        (() => {      // presets in a dropdown; "Custom" when the sliders sit between them
+          const cur = ENG_PRESETS.findIndex((p) => Math.abs(p.ae - target.ae) < 0.005 && Math.abs(p.ap - target.ap) < 0.01);
+          const s = h("select", { id: "eng-preset", "aria-label": "Engagement preset" }, cur < 0 ? h("option", { value: "", text: "Custom" }) : null,
+            ENG_PRESETS.map((p, i) => h("option", { value: String(i), text: p.label })));
+          s.value = cur < 0 ? "" : String(cur);
+          s.addEventListener("change", () => { const p = ENG_PRESETS[+s.value]; if (p) onChange({ ae: p.ae, ap: p.ap }); });
+          return s;
+        })()),
       h("div", { class: "sliders" },
         h("div", { class: "slider" }, h("label", { for: "ae", class: "label" }, "Width of cut ae ", aeOut), ae,
           h("div", { class: "scale small muted" }, h("span", { text: "2 %" }), h("span", { text: "50 %" }), h("span", { text: "100 % (slot)" }))),
@@ -373,13 +381,49 @@
   };
   paintTheme();
   themeBtn.addEventListener("click", () => { settings.theme = settings.theme === "light" ? "dark" : "light"; saveSettings(); paintTheme(); });
+  // the settings menu: its button reads the current choices; a tap outside closes it
+  const settingsBox = document.getElementById("settings");
+  const paintSettings = () => { document.getElementById("settings-sum").textContent =
+    `${{ aisi: "AISI", en: "EN", wnr: "W.-Nr.", uns: "UNS", jis: "JIS" }[settings.std] || ""} · ${settings.inch ? "in" : "mm"}`; };
+  document.addEventListener("click", (e) => { if (settingsBox.open && !settingsBox.contains(e.target)) settingsBox.open = false; });
   stdSel.value = settings.std;
   unitsBtn.setAttribute("aria-checked", String(settings.inch));
-  stdSel.addEventListener("change", () => { settings.std = stdSel.value; saveSettings(); rerender(); });
+  stdSel.addEventListener("change", () => { settings.std = stdSel.value; saveSettings(); paintSettings(); rerender(); });
   unitsBtn.addEventListener("click", () => {
-    settings.inch = !settings.inch; unitsBtn.setAttribute("aria-checked", String(settings.inch)); saveSettings(); rerender();
+    settings.inch = !settings.inch; unitsBtn.setAttribute("aria-checked", String(settings.inch)); saveSettings(); paintSettings(); rerender();
   });
   let rerender = route;
+  paintSettings();
+
+  // ---------- suggest a change ----------
+  // The note is saved with the page number, address and settings, so the request needs no screenshot.
+  const sgBox = document.getElementById("suggest-box"), sgNote = document.getElementById("suggest-note"),
+    sgMsg = document.getElementById("suggest-msg"), sgSend = document.getElementById("suggest-send");
+  document.getElementById("suggest").addEventListener("click", () => {
+    document.getElementById("suggest-where").textContent = `${document.getElementById("pageno").textContent}${document.querySelector("h1") ? " · " + document.querySelector("h1").textContent : ""}. The page and your settings are sent with the note.`;
+    sgMsg.textContent = ""; sgSend.disabled = false;
+    if (sgBox.showModal) sgBox.showModal(); else sgBox.setAttribute("open", "");
+    sgNote.focus();
+  });
+  document.getElementById("suggest-cancel").addEventListener("click", () => sgBox.close());
+  document.getElementById("suggest-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const note = sgNote.value.trim();
+    if (!note) { sgMsg.textContent = "Type a note first."; return; }
+    sgSend.disabled = true; sgMsg.textContent = "Sending…";
+    const page = parseInt((document.getElementById("pageno").textContent.match(/\d+/) || [])[0], 10) || null;
+    const context = { title: document.querySelector("h1") ? document.querySelector("h1").textContent : "", names: settings.std, inch: settings.inch,
+      theme: settings.theme || "dark", material: lastMaterial, width: innerWidth, version: (document.querySelector('script[src^="app.js"]') || {}).getAttribute?.("src") || "" };
+    try {
+      const r = await fetch(`${CFG.supabaseUrl}/rest/v1/feedback`, { method: "POST",
+        headers: Object.assign({ "Content-Type": "application/json", apikey: CFG.anonKey, Prefer: "return=minimal" },
+          /^eyJ/.test(CFG.anonKey) ? { Authorization: `Bearer ${CFG.anonKey}` } : {}),
+        body: JSON.stringify({ page, url: location.hash.slice(0, 2000), note: note.slice(0, 4000), context }) });
+      if (!r.ok) throw new Error(String(r.status));
+      sgNote.value = ""; sgMsg.textContent = "Sent. Thanks!";
+      setTimeout(() => sgBox.close(), 1200);
+    } catch (err) { sgMsg.textContent = `Couldn't send (${err.message}). Try again in a moment.`; sgSend.disabled = false; }
+  });
 
   // ---------- search ----------
   let lastMaterial = null;   // the material last opened, for tool lookups
@@ -409,7 +453,7 @@
             h("svg", {}),
             input),
           acList),
-        h("div", { class: "tries" }, h("span", { text: "Try" }),
+        h("div", { class: "tries", hidden: query.trim() ? true : null }, h("span", { text: "Try" }),
           tries.map((t) => h("button", { type: "button", class: "pill", text: t, onclick: () => { input.value = t; run(); } })))),
       h("section", { style: "display:flex;flex-direction:column;gap:12px;max-width:980px" }, heading, list,
         h("p", { class: "small muted", style: "margin:0", text: "Best matches first, materials and tools together: exact name or code, whole word, starts with, contains, all words, then close spellings. Machinability: cutting speed relative to C45 / 1045 = 100 %, median across brands." })));
@@ -512,6 +556,7 @@
     input.addEventListener("focus", () => openList(true));
     input.addEventListener("blur", () => openList(false));
     input.addEventListener("input", () => {
+      const tr = view.querySelector(".tries"); if (tr) tr.hidden = !!input.value.trim();     // examples only while the box is empty
       if (input.value.trim().length < 2) { items = []; acList.replaceChildren(); openList(false); }
       clearTimeout(timer); timer = setTimeout(run, 150);
     });
@@ -625,12 +670,11 @@
       if (!apps.length) { box.replaceChildren(box.firstChild, h("p", { class: "empty", style: "margin:0", text: "No brand prints speeds this material could be estimated from." })); return; }
       let cur = apps.includes(q.get("cmp")) ? q.get("cmp") : apps.includes("MILLING") ? "MILLING" : apps[0];
       const body = h("div", { class: "cmp-body" });
-      const chips = h("div", { class: "chips", role: "group", "aria-label": "Operation" });
-      const paint = () => {
-        chips.replaceChildren(...apps.map((a) => h("button", { type: "button", class: "chip", "aria-pressed": String(a === cur),
-          text: APPS[a], onclick: () => { cur = a; paint(); } })));
-        body.replaceChildren(...cmpRows(byApp[cur], wnr, hrc));
-      };
+      const opSel = h("select", { id: "cmp-op" }, apps.map((a) => h("option", { value: a, text: APPS[a] })));
+      opSel.value = cur;
+      opSel.addEventListener("change", () => { cur = opSel.value; paint(); });
+      const chips = h("div", { class: "field" }, h("label", { for: "cmp-op", class: "label", text: "Operation" }), opSel);
+      const paint = () => { body.replaceChildren(...cmpRows(byApp[cur], wnr, hrc)); };
       paint();
       box.replaceChildren(box.firstChild,
         h("p", { class: "muted", style: "margin:0;max-width:880px", text: "One suggested cutter per brand: the brand's catalog pick for this material where it lists it, else the grade best supported by the estimate. Catalog speeds sit beside CNCpal's estimate for the same grade." }),
@@ -742,20 +786,19 @@
       fillPickFeeds(picks, examples, app, cut);
 
       const codeInput = h("input", { id: "code", type: "search", autocomplete: "off", placeholder: "CNMG 12 04 08, SEKN 1203 …", value: code });
-      const filters = h("section", { class: "card filters", "aria-label": "Filters" },
+      const filters = h("section", { class: "card filters f-grid", "aria-label": "Filters" },
         conditionBar(m, hrc, (v) => setQ("hrc", v ? String(v) : null)),
         code ? null : h("div", { class: "field" }, h("label", { for: "app", class: "label", text: "Operation" }),
           (() => { const s = h("select", { id: "app" }, apps.map((a) => h("option", { value: a, text: APPS[a] }))); s.value = app || "";
             s.addEventListener("change", () => setQ("app", s.value)); return s; })()),
         h("form", { class: "field", onsubmit: (e) => { e.preventDefault(); setQ("code", codeInput.value.trim()); } },
           h("label", { for: "code", class: "label", text: "Insert shape and size (optional)" }),
-          h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, codeInput,
+          h("div", { class: "code-row" }, codeInput,
             h("button", { type: "submit", class: "chip", text: "Find inserts" }),
             code ? h("button", { type: "button", class: "chip", text: "Clear", onclick: () => setQ("code", null) }) : null)),
-        h("div", { class: "field" }, h("span", { class: "label", id: "cutl", text: "Cut (chipbreaker)" }),
-          h("div", { class: "chips", role: "group", "aria-labelledby": "cutl" },
-            ["", ...CUTS].map((c) => h("button", { type: "button", class: "chip", "aria-pressed": String(cut === c),
-              text: c ? cap(c) : "Any", onclick: () => setQ("cut", c || null) })))));
+        h("div", { class: "field" }, h("label", { for: "cut", class: "label", text: "Cut (chipbreaker)" }),
+          (() => { const s = h("select", { id: "cut" }, ["", ...CUTS].map((c) => h("option", { value: c, text: c ? cap(c) : "Any cut" })));
+            s.value = cut; s.addEventListener("change", () => setQ("cut", s.value || null)); return s; })()));
 
       const head = [
         h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/", text: "Search" }), h("span", { "aria-hidden": "true", text: "/" }),
@@ -907,8 +950,8 @@
             h("div", { class: "small" }, h("span", { class: "mono", text: r.grade }), " ", basisTag(r)),
             h("div", { class: "small muted", text: [r.cut_class ? `${r.cut_class} chipbreaker ${r.chipbreaker}` : (r.chipbreaker ? `chipbreaker ${r.chipbreaker}` : ""),
               fnRange(r.cb_fn_min, r.cb_fn_max, "fn"), APPS[r.application]].filter(Boolean).join(" · ") }))))))) 
-        : h("p", { class: "card empty", text: `No ${cut} inserts with a classed chipbreaker. Choose "Any" to see every insert.` }),
-      unclassed.length ? h("p", { class: "small muted", style: "margin:0", text: `${unclassed.map(brandShort).join(", ")}: no chipbreaker feed windows, so not shown for "${cut}". Choose "Any" to see them.` }) : null,
+        : h("p", { class: "card empty", text: `No ${cut} inserts with a classed chipbreaker. Choose "Any cut" to see every insert.` }),
+      unclassed.length ? h("p", { class: "small muted", style: "margin:0", text: `${unclassed.map(brandShort).join(", ")}: no chipbreaker feed windows, so not shown for "${cut}". Choose "Any cut" to see them.` }) : null,
       h("p", { class: "small muted", style: "margin:0;max-width:880px", text: `Each insert takes the grade it is sold in that suits ${mname} best: grades with catalog speeds for this material first, then the brand's catalog recommendation, then the fastest. Up to 3 inserts per brand; open one for its full speeds and feed window.` })];
   }
 
@@ -1189,11 +1232,12 @@
       gauge("Feed fn", w.fn_min_mm_rev, w.fn_start_mm_rev, w.fn_max_mm_rev, (x) => feed(x, "fn"), feedUnit("fn"), w.start_printed),
       srcNote(w.brand, w.source, w.page));
   }
-  function turningDepthNote() {
-    return h("section", { class: "card pad", "aria-labelledby": "doc-h", style: "display:flex;flex-direction:column;gap:6px" },
-      h("h2", { id: "doc-h", style: "font-size:18px", text: "Depth of cut" }),
-      h("p", { style: "margin:0", class: "muted", text: "Turning catalogs pair each speed with a feed, not with a depth of cut, so the speeds below hold across the insert's depth range. That range depends on the insert's chipbreaker: open an insert (search its code) to see its catalog depth and feed window." }));
+  function turningDepthNote() {         // one line; tap to read the rest
+    return h("details", { class: "card note-fold" },
+      h("summary", {}, h("b", { text: "Depth of cut: " }), h("span", { class: "muted", text: "the speeds hold across the insert's depth range" })),
+      h("p", { style: "margin:8px 0 0", class: "muted", text: "Turning catalogs pair each speed with a feed, not with a depth of cut, so the speeds below hold across the insert's depth range. That range depends on the insert's chipbreaker: open an insert (search its code) to see its catalog depth and feed window." }));
   }
+
 
   // ---------- tool lookup ----------
   async function toolView(brand, code, q, alive) {
