@@ -249,3 +249,15 @@ a.bp-link:hover .bp-more { color: var(--accent-ink); }
   border: 1px solid var(--line); border-radius: 8px; color: var(--ink); text-decoration: none; background: var(--card); }
 a.grade-link:hover { border-color: var(--ink); }
 .grade-link[aria-current] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+
+/* speeds page: "Show next 20" under the table */
+.more-row { display: flex; justify-content: center; }
+.more-row:empty { display: none; }
+.more-btn { min-height: 48px; padding: 0 28px; font-size: 16px; font-weight: 600; }
+/* phones: the speeds page filter dropdowns two to a row; condition chips and the check box span the row */
+@media (max-width: 600px) {
+  .filters.f-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 14px; }
+  .filters.f-grid > .field:has(.chips), .filters.f-grid > .check { grid-column: 1 / -1; }
+  .filters.f-grid .field select, .filters.f-grid .field input[type=text] { min-width: 0; width: 100%; }
+  .filters.f-grid .chip { min-height: 38px; padding: 0 10px; }
+}

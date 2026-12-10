@@ -913,6 +913,23 @@
   }
 
   // ---------- speeds & feeds ----------
+  const PAGE = 20;              // rows per page; "Show next 20" adds the next
+  const fnTop = (r) => Math.max(...[r.fn_max, r.fn_mid, r.fn_min].filter((x) => x != null), -1);
+  const byFit = (a, b) => ((b.grade_fit_pct ?? -1) - (a.grade_fit_pct ?? -1)) || (a.code_inferred - b.code_inferred) || ((b.vc_typical_m_min || 0) - (a.vc_typical_m_min || 0));
+  const SORTS = {
+    // best fit takes turns between brands: each brand's best row, then each brand's second, so one brand's many
+    // 100% rows don't fill the first page
+    fit: { label: "Best fit (100% first)", prep: (l) => { const per = new Map(); l.slice().sort(byFit).forEach((r) => { const n = per.get(r.brand) || 0; r._rk = n; per.set(r.brand, n + 1); }); },
+      cmp: (a, b) => (a._rk - b._rk) || byFit(a, b) || (a.brand < b.brand ? -1 : 1) },
+    speed: { label: "Fastest start speed", cmp: (a, b) => ((b.vc_typical_m_min || 0) - (a.vc_typical_m_min || 0)) || byFit(a, b) },
+    feed: { label: "Highest feed", cmp: (a, b) => (fnTop(b) - fnTop(a)) || byFit(a, b) },
+    brand: { label: "Brand A–Z", cmp: (a, b) => (a.brand < b.brand ? -1 : a.brand > b.brand ? 1 : 0) || byFit(a, b) },
+    catalog: { label: "Catalog first, estimates last", cmp: (a, b) => (a.code_inferred - b.code_inferred) || byFit(a, b) }
+  };
+  // ISO 1832 insert shape letters
+  const SHAPES = { C: "80° rhombic", D: "55° rhombic", E: "75° rhombic", K: "55° parallelogram", L: "rectangle", M: "86° rhombic",
+    R: "round", S: "square", T: "triangle", V: "35° rhombic", W: "80° trigon" };
+  const SHAPE_ORDER = ["C", "D", "W", "T", "S", "V", "R"];
   async function speedsView(wnr, q, alive) {
     view.replaceChildren(h("p", { class: "loading", text: "Loading…" }));
     const app = q.get("app") || "GENERAL TURNING";
@@ -959,23 +976,65 @@
       });
       const milling = app === "MILLING";
       const target = engTarget(q);
-      let list = rows;
-      if (milling) {
-        list = applyEngagement(rows, R_REC, target);
-        list.sort((a, b) => (a.code_inferred - b.code_inferred) || (a.brand < b.brand ? -1 : a.brand > b.brand ? 1 : 0)
-          || ((b.grade_fit_pct || 0) - (a.grade_fit_pct || 0)) || ((b.vc_typical_m_min || 0) - (a.vc_typical_m_min || 0)));
-      }
-      const shown = list.slice(0, 400);
-      if (TURN_APPS.has(app) && shown.length) {
-        // each grade's example inserts (full code) and their chipbreaker feed windows, for the code, link and feed
-        const bp = await api("best_picks", { p_wnr: wnr, p_application: app, p_hrc: hrc }).catch(() => []);
-        const iso = new Map(bp.map((p) => [p.brand, p.iso_group]));
-        const keys = [...new Map(shown.map((r) => [r.brand + "|" + r.grade, { brand: r.brand, grade: r.grade, iso: iso.get(r.brand) || null }])).values()];
-        const ex = await api("pick_inserts", { p_application: app, p_picks: keys }).catch(() => []);
+      let list = milling ? applyEngagement(rows, R_REC, target) : rows;
+      const turning = TURN_APPS.has(app);
+      // insert shapes (general turning): the shape letters each grade is sold in, for the shape menu and filter
+      const keyOf = (r) => r.brand + "|" + r.grade;
+      const allKeys = [...new Map(list.map((r) => [keyOf(r), { brand: r.brand, grade: r.grade }])).values()];
+      const shapesOf = new Map();
+      if (app === "GENERAL TURNING" && allKeys.length) {
+        (await api("grade_shapes", { p_application: app, p_picks: allKeys }).catch(() => [])).forEach((x) => shapesOf.set(x.brand + "|" + x.grade, x.shapes || []));
         if (!alive()) return;
-        fillRowFeeds(shown, ex, app, iso);
-        shown.forEach((r) => { r._wnr = wnr; r._hrc = hrc; });
       }
+      const shapeList = [...new Set([...shapesOf.values()].flat())].sort((a, b) => (SHAPE_ORDER.indexOf(a) + 1 || 99) - (SHAPE_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b));
+      const bp = turning && list.length ? await api("best_picks", { p_wnr: wnr, p_application: app, p_hrc: hrc }).catch(() => []) : [];
+      if (!alive()) return;
+      const iso = new Map(bp.map((p) => [p.brand, p.iso_group]));
+      // sort, shape and how many rows are shown change on the page itself (no reload); the address keeps them
+      let sort = SORTS[q.get("sort")] ? q.get("sort") : "fit";
+      let shape = shapeList.includes(q.get("shape")) ? q.get("shape") : "";
+      let shown = PAGE;
+      const exCache = new Map();          // shape|brand|grade -> example inserts
+      const keepQ = () => { const n = new URLSearchParams(q); sort === "fit" ? n.delete("sort") : n.set("sort", sort); shape ? n.set("shape", shape) : n.delete("shape");
+        q = n; history.replaceState(null, "", "#/" + ["m", wnr, "speeds"].map(encodeURIComponent).join("/") + "?" + n.toString()); };
+      const tableBox = h("div", { class: "card tablebox" });
+      const more = h("div", { class: "more-row" });
+      const countEl = h("span", { class: "mono muted" });
+      async function paint() {
+        const mine = ++paintSeq;
+        let l = shape ? list.filter((r) => (shapesOf.get(keyOf(r)) || []).includes(shape)) : list.slice();
+        if (SORTS[sort].prep) SORTS[sort].prep(l);
+        l.sort(SORTS[sort].cmp);
+        const page = l.slice(0, shown);
+        if (turning && page.length) {
+          const need = [...new Map(page.filter((r) => !exCache.has(shape + "|" + keyOf(r))).map((r) => [keyOf(r), { brand: r.brand, grade: r.grade, iso: iso.get(r.brand) || null }])).values()];
+          if (need.length) {
+            const ex = await api("pick_inserts", Object.assign({ p_application: app, p_picks: need }, shape ? { p_shape: shape } : {})).catch(() => []);
+            if (mine !== paintSeq || !alive()) return;
+            need.forEach((k) => exCache.set(shape + "|" + k.brand + "|" + k.grade, []));
+            ex.forEach((e) => exCache.set(shape + "|" + e.brand + "|" + e.grade, e.examples || []));
+          }
+          fillRowFeeds(page, page.map((r) => ({ brand: r.brand, grade: r.grade, examples: exCache.get(shape + "|" + keyOf(r)) || [] })), app, iso, list);
+          page.forEach((r) => { r._wnr = wnr; r._hrc = hrc; });
+        }
+        countEl.textContent = `${nf(page.length)} of ${nf(l.length)} rows`;
+        tableBox.replaceChildren(page.length ? speedsTable(page, milling)
+          : h("p", { class: "empty", style: "margin:0;padding:16px", text: shape ? `No grade here is sold in ${SHAPES[shape] || shape} inserts. Choose another shape or "Any shape".` : "No rows for this filter." }));
+        const left = l.length - page.length;
+        more.replaceChildren(left > 0 ? h("button", { type: "button", class: "chip more-btn", text: `Show next ${Math.min(PAGE, left)}`,
+          onclick: () => { shown += PAGE; paint(); } }) : null);
+      }
+      let paintSeq = 0;
+      const sortSel = h("select", { id: "sort" }, Object.entries(SORTS).map(([k, v]) => h("option", { value: k, text: v.label })));
+      sortSel.value = sort;
+      sortSel.addEventListener("change", () => { sort = sortSel.value; shown = PAGE; keepQ(); paint(); });
+      const shapeSel = shapeList.length ? h("select", { id: "shape" }, h("option", { value: "", text: "Any shape" }),
+        shapeList.map((x) => h("option", { value: x, text: SHAPES[x] ? `${x} · ${SHAPES[x]}` : x }))) : null;
+      if (shapeSel) { shapeSel.value = shape; shapeSel.addEventListener("change", () => { shape = shapeSel.value; shown = PAGE; keepQ(); paint(); }); }
+      const brandSel = h("select", { id: "brand" }, h("option", { value: "", text: "All brands" }),
+        brands.map((b) => h("option", { value: b, text: brandShort(b) + (have.has(b) ? "" : " (no data)") })));
+      brandSel.value = brand;
+      brandSel.addEventListener("change", () => setQ("brand", brandSel.value || null));
       const setEng = (t) => { const n = new URLSearchParams(q); n.set("ae", String(t.ae)); n.set("ap", String(t.ap)); go(["m", wnr, "speeds"], n); };
       setView(
         h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/", text: "Search" }), h("span", { "aria-hidden": "true", text: "/" }),
@@ -983,36 +1042,35 @@
           h("span", { style: "color:var(--ink);font-weight:600", text: APPS[app] })),
         h("div", { style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px" },
           h("div", {}, h("h1", { style: "font-size:clamp(26px,4vw,34px)", text: `${APPS[app]} in ${matName(m).name}` + condTitle(hrc) }),
-            h("p", { class: "muted", style: "margin:6px 0 0", text: "Catalog starting values, best grade fit first within each brand." })),
-          h("span", { class: "mono muted", text: list.length > shown.length ? `first ${shown.length} of ${nf(list.length)} rows` : `${nf(list.length)} rows` })),
-        h("section", { class: "card filters", "aria-label": "Filters" },
+            h("p", { class: "muted", style: "margin:6px 0 0", text: "Catalog starting values. Tap a row with an insert code to open that insert." })),
+          countEl),
+        h("section", { class: "card filters f-grid", "aria-label": "Filters" },
           conditionBar(m, hrc, (v) => setQ("hrc", v ? String(v) : null)),
           h("div", { class: "field" }, h("label", { for: "app", class: "label", text: "Operation" }),
-            (() => { const s = h("select", { id: "app" }, apps.map((a) => h("option", { value: a, text: APPS[a] }))); s.value = app; s.addEventListener("change", () => { const n = new URLSearchParams(q); n.set("app", s.value); n.delete("brand"); go(["m", wnr, "speeds"], n); }); return s; })()),
-          h("div", { class: "field" }, h("label", { for: "dia", class: "label", text: `Tool diameter (${lenUnit()})` }), diaInput),
-          h("div", { class: "field" }, h("span", { class: "label", id: "bl", text: "Brand" }),
-            h("div", { class: "chips", role: "group", "aria-labelledby": "bl" },
-              ["", ...brands].map((b) => h("button", { type: "button", "aria-pressed": String(brand === b), text: b ? brandShort(b) : "All",
-                title: b && !have.has(b) ? `${brandShort(b)}: no ${APPS[app] ? APPS[app].toLowerCase() : ""} data for this material` : null,
-                class: "chip" + (b && !have.has(b) ? " chip-none" : ""), onclick: () => setQ("brand", b || null) })))),
+            (() => { const s = h("select", { id: "app" }, apps.map((a) => h("option", { value: a, text: APPS[a] }))); s.value = app; s.addEventListener("change", () => { const n = new URLSearchParams(q); n.set("app", s.value); n.delete("brand"); n.delete("shape"); go(["m", wnr, "speeds"], n); }); return s; })()),
+          h("div", { class: "field" }, h("label", { for: "brand", class: "label", text: "Brand" }), brandSel),
+          h("div", { class: "field" }, h("label", { for: "sort", class: "label", text: "Sort by" }), sortSel),
+          shapeSel ? h("div", { class: "field" }, h("label", { for: "shape", class: "label", text: "Insert shape" }), shapeSel) : null,
+          ["GENERAL TURNING", "PARTING AND GROOVING", "THREAD TURNING"].includes(app) ? null : h("div", { class: "field" }, h("label", { for: "dia", class: "label", text: `Tool diameter (${lenUnit()})` }), diaInput),
           h("label", { class: "check" }, (() => { const c = h("input", { type: "checkbox" }); c.checked = est; c.addEventListener("change", () => setQ("est", c.checked ? null : "0")); return c; })(), "Include estimates")),
         hardNote(hrc),
         milling ? engagementPanel(target, setEng) : null,
         app === "GENERAL TURNING" ? turningDepthNote() : null,
-        rows.length ? h("div", { class: "card tablebox" }, speedsTable(shown, milling))
+        rows.length ? [tableBox, more]
           : h("p", { class: "card empty", text: brandEmpty ? NO_TOOLS : dia != null ? "No rows for this diameter. Clear the diameter to see every row."
             : hrc ? `No ${APPS[app] ? APPS[app].toLowerCase() : ""} speeds for this material ${hrc === AGED ? "aged" : `at ${hrc} HRC`}. Choose another condition or operation.` : "No rows for this filter." }),
         h("p", { class: "small muted", style: "margin:0;max-width:880px", text: "Where a catalog pairs each speed with a feed, the range reads speed at light · start · heavy feed. Where it gives only a speed window, the start is the middle of the window. Grade fit: the grade's speed relative to the brand's fastest grade for this material group (100% = fastest). Tables printed per tool diameter apply to the nearest printed size. A brand that prints nothing for this material and operation gets estimated rows (source: CNCpal machinability estimate): its printed rows for the same grade on its other material groups, speed scaled by machinability %, feeds as printed." }));
+      if (rows.length) await paint();
     } catch (err) { showError(view, err); }
   }
   /* Speeds-table rows of turning operations: each grade's example inserts (r._examples, full code with grade,
    * linked to the insert's page for that grade) and, where the catalog prints no feed, the feed filled in the
    * order of the Best picks cards: the examples' chipbreaker windows, thread pitch, the median of the other
    * brands' printed feeds in this table, else 0.2-0.6 x corner radius. */
-  function fillRowFeeds(rows, examples, app, iso) {
+  function fillRowFeeds(rows, examples, app, iso, all = rows) {
     const ex = new Map(examples.map((e) => [e.brand + "|" + e.grade, e.examples || []]));
-    const per = new Map();     // brand -> printed [lo, hi] medians
-    for (const r of rows) if (!r.code_inferred && r.feed_type === "fn" && r.fn_min != null && r.fn_max != null)
+    const per = new Map();     // brand -> printed [lo, hi] medians, from every row of the table, not just the page
+    for (const r of all) if (!r.code_inferred && r.feed_type === "fn" && r.fn_min != null && r.fn_max != null)
       (per.get(r.brand) || per.set(r.brand, []).get(r.brand)).push([r.fn_min, r.fn_max]);
     for (const r of rows) {
       const all = ex.get(r.brand + "|" + r.grade) || [];
