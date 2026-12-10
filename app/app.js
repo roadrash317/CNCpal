@@ -175,7 +175,22 @@
   const ofRef = (v) => v > 100 ? `machines like ${Math.round(v)}% compared to C45 / 1045` : "of C45 / 1045";
   const machPct = (v) => v == null ? "—" : v > 100 ? "100%+" : Math.round(v) + "%";
 
+  // heavy calls (one per brand and page on the speeds view) run a few at a time: all at once they crowd the
+  // database and some run past its statement timeout
+  const slots = { free: 3, wait: [] };
+  async function limited(job) {
+    if (slots.free > 0) slots.free--; else await new Promise((res) => slots.wait.push(res));
+    try { return await job(); } finally { const next = slots.wait.shift(); if (next) next(); else slots.free++; }
+  }
+  const isTimeout = (e) => /statement timeout|57014/.test(e.message);
+  // a call cancelled by the statement timeout is tried twice more after a pause: it is usually load, not the query
   async function api(fn, params, offset) {
+    for (let tries = 0; ; tries++) {
+      try { return await apiOnce(fn, params, offset); }
+      catch (e) { if (!isTimeout(e) || tries >= 2) throw e; await new Promise((res) => setTimeout(res, 1500 * (tries + 1))); }
+    }
+  }
+  async function apiOnce(fn, params, offset) {
     const r = await fetch(`${CFG.supabaseUrl}/rest/v1/rpc/${fn}` + (offset ? `?offset=${offset}` : ""), {
       method: "POST",
       // a legacy anon key is a JWT and also goes in Authorization; a publishable key (sb_publishable_...) only in apikey
@@ -193,8 +208,9 @@
   // replaceChildren() would print a null or false argument as text: drop them
   function setView(...kids) { view.replaceChildren(...kids.flat().filter((k) => k != null && k !== false)); }
   function showError(where, err) {
-    where.replaceChildren(h("div", { class: "error", role: "alert" },
-      "Couldn't reach the CNCpal database (", err.message, "). Check your connection and the key in config.js, then reload."));
+    where.replaceChildren(h("div", { class: "error", role: "alert" }, isTimeout(err)
+      ? "The CNCpal database is busy and took too long to answer. Wait a moment, then reload."
+      : ["Couldn't reach the CNCpal database (", err.message, "). Check your connection and the key in config.js, then reload."]));
   }
 
 
@@ -911,7 +927,7 @@
       // pages of 1000: the pages the overview's count calls for are asked at once, then more one by one
       // until a short page (the count can be off: the diameter and estimate filters, a reload in between)
       const ask = async (b, expect) => {
-        const get = (off) => api("material_recommendations", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: b, p_include_inferred: est, max_rows: MAX, p_hrc: hrc }, off);
+        const get = (off) => limited(() => api("material_recommendations", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: b, p_include_inferred: est, max_rows: MAX, p_hrc: hrc }, off));
         const n = Math.max(1, Math.min(Math.ceil(expect / 1000), MAX / 1000));
         const pages = await Promise.all(Array.from({ length: n }, (_, i) => get(i * 1000)));
         let out = pages.flat();
