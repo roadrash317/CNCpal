@@ -1001,8 +1001,10 @@
     rerender = () => speedsView(wnr, q, alive);
     try {
       // the material, its overview and every row for the operation in one go (one call returns all rows as one value)
-      const [m, ov, all] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr, p_hrc: hrc }),
-        api("material_recommendations_all", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: brand || null, p_include_inferred: est, p_hrc: hrc })]);
+      // (turning: the best picks too, for the rows' example inserts; asked at the same time, not after)
+      const [m, ov, all, bpAll] = await Promise.all([loadMaterial(wnr), api("material_overview", { p_wnr: wnr, p_hrc: hrc }),
+        api("material_recommendations_all", { p_wnr: wnr, p_application: app, p_diameter_mm: dia, p_brand: brand || null, p_include_inferred: est, p_hrc: hrc }),
+        TURN_APPS.has(app) ? api("best_picks", { p_wnr: wnr, p_application: app, p_hrc: hrc }).catch(() => []) : []]);
       const appBrands = ov.filter((r) => r.application === app);
       const brandEmpty = !!brand && !appBrands.some((r) => r.brand === brand);
       const rows = brandEmpty ? [] : all;
@@ -1036,8 +1038,7 @@
         re: uniq(combos.map((c) => c[1] != null && STD_RADII.includes(+c[1]) ? String(+c[1]) : null)).sort((a, b) => a - b),
         cut: CUTS.filter((c) => combos.some((x) => x[2] === c))
       };
-      const bp = turning && list.length ? await api("best_picks", { p_wnr: wnr, p_application: app, p_hrc: hrc }).catch(() => []) : [];
-      if (!alive()) return;
+      const bp = turning && list.length ? bpAll : [];
       const iso = new Map(bp.map((p) => [p.brand, p.iso_group]));
       // sort, filters and how many rows are shown change on the page itself (no reload); the address keeps them
       let sort = SORTS[q.get("sort")] ? q.get("sort") : "fit";
