@@ -15,7 +15,7 @@ import time
 
 from cncpal_common import get_supabase, upsert_rows
 
-BRANDS = ["Sandvik Coromant", "Seco Tools", "Kennametal", "ISCAR", "Widia", "Ingersoll", "Hertel"]
+BRANDS = ["Sandvik Coromant", "Seco Tools", "Kennametal", "ISCAR", "Widia", "Walter", "Ingersoll", "Hertel"]
 APPS = ["GENERAL TURNING", "PARTING AND GROOVING", "THREAD TURNING", "MILLING", "DRILLING", "REAMING",
         "BORING", "TAPPING"]
 
