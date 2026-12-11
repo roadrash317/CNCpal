@@ -36,14 +36,40 @@ returns numeric language sql immutable as $$
         when p_brand = 'Sandvik Coromant' and s ~ '^[NRL]?[0-9]{3}[A-Z][0-9]?-[0-9]{4}-[0-9]{4}' then
              (regexp_match(s, '^[NRL]?[0-9]{3}[A-Z][0-9]?-[0-9]{4}-[0-9]{2}([0-9]{2})'))[1]::numeric / 10
         -- Sandvik milling inserts: R390-11T308M-PM, 490R-08T308M-PM = r 0.8 mm (1/10 mm)
-        when p_brand = 'Sandvik Coromant' and s ~ '^[A-Z0-9.]{3,9}-[0-9]{2}[0-9T][0-9][0-9]{2}[A-Z]'
+        -- (also printed with spaces: R390-11 T3 08E-PM)
+        when p_brand = 'Sandvik Coromant' and replace(s, ' ', '') ~ '^[A-Z0-9.]{3,9}-[0-9]{2}[0-9T][0-9][0-9]{2}[A-Z]'
              and s !~ '^(CXS|R217)' then  -- CoroTurn XS bars and R217 cutters, not inserts
-             (regexp_match(s, '^[A-Z0-9.]{3,9}-[0-9]{2}[0-9T][0-9]([0-9]{2})[A-Z]'))[1]::numeric / 10
+             (regexp_match(replace(s, ' ', ''), '^[A-Z0-9.]{3,9}-[0-9]{2}[0-9T][0-9]([0-9]{2})[A-Z]'))[1]::numeric / 10
         -- Sandvik full-radius grooving inserts: N123H2-0400-RO = r 2.0 mm (half the 4.00 mm width)
         when p_brand = 'Sandvik Coromant' and s ~ '^[NRL/G]*[0-9]{3}[A-Z][0-9]?-[0-9]{4}-R[OM]' then
              (regexp_match(s, '^[NRL/G]*[0-9]{3}[A-Z][0-9]?-([0-9]{4})-R[OM]'))[1]::numeric / 200
+        -- Solid end mills. A flat (square) end mill has no corner radius: its corner is sharp or carries a small
+        -- protection chamfer, and a radius on it is wear. So flat = 0, corner-radius = its radius, ball = half the diameter.
+        -- Seco / Niagara / Jabro: ...-0.375-D3-R010.0-Z2 (inch: R in 1/1000 in), JS720160D3R300.3Z9 (metric: 16.0 mm,
+        -- R in 1/100 mm); S = square, C = chamfer (both flat), B = ball
+        when p_brand = 'Seco Tools' and s ~ '([0-9]*\.[0-9]{2,4}|[0-9]{3})-?[DEF][0-9]-?[SRBC][0-9]*\.[0-9]' then (
+             select case m[2] when 'S' then 0 when 'C' then 0
+                    when 'R' then case when m[1] ~ '\.' then m[3]::numeric * 0.0254 else m[3]::numeric / 100 end
+                    when 'B' then case when m[1] ~ '\.' then m[1]::numeric * 12.7 else m[1]::numeric / 20 end end
+             from regexp_match(s, '([0-9]*\.[0-9]{2,4}|[0-9]{3})-?[DEF][0-9]-?([SRBC])([0-9]*)\.[0-9]') m
+             where m[2] <> 'R' or m[3] <> '')
+        -- Sandvik CoroMill Plura / Dura: 2S342-0300-050-PA = DC 3.00 mm, RE 0.50 mm; 2P342-1000-PB (no radius group) is
+        -- flat with a chamfer; 2B320-0300-NG ball nose = RE 1.5 mm
+        when p_brand = 'Sandvik Coromant' and s ~ '^(1K|2F|2S|2P)[0-9]{3}-[0-9]{4}-[0-9]{3}' then
+             (regexp_match(s, '^..[0-9]{3}-[0-9]{4}-([0-9]{3})'))[1]::numeric / 100
+        when p_brand = 'Sandvik Coromant' and s ~ '^(1K|1P|2N|2P)[0-9]{3}-[0-9]{4}-[A-Z]' then 0
+        when p_brand = 'Sandvik Coromant' and s ~ '^[12]B[0-9]{3}-[0-9]{4}-' then
+             (regexp_match(s, '^..[0-9]{3}-([0-9]{4})'))[1]::numeric / 200
+        -- ISCAR solid end mills: EC-A2 010-015/8C6R.3H50, ECP-H7 20-80W20CFR1.0-140 = r 0.3 / 1.0 mm
+        when p_brand = 'ISCAR' and s ~ '^E[A-Z0-9-]* [0-9].*R[0-9]*\.[0-9]+' then
+             (regexp_match(s, 'R([0-9]*\.[0-9]+)'))[1]::numeric
     end, 2) from c;
 $$;
+
+-- a 2 in ball-nose end mill has a 25.4 mm radius
+alter table public.inserts drop constraint if exists inserts_corner_radius_mm_check;
+alter table public.inserts add constraint inserts_corner_radius_mm_check
+    check (corner_radius_mm is null or corner_radius_mm between 0 and 50);
 
 create or replace function public.inserts_corner_radius_fill()
 returns trigger language plpgsql as $$
