@@ -148,6 +148,14 @@
   const vcUnit = () => settings.inch ? "SFM" : "m/min";
   const len = (mm, dp) => mm == null ? null : (settings.inch ? (mm / 25.4).toFixed(dp == null ? 3 : dp).replace(/^0\./, ".") : String(Math.round(mm * 100) / 100));
   const lenUnit = () => settings.inch ? "in" : "mm";
+  // ANSI insert codes give the corner radius in 1/64 in (CNMG 431: 1 = 1/64 in = 0.4 mm), ISO codes in 1/10 mm (CNMG 120404)
+  const ANSI_RADIUS = { 0.2: ["0.5", "1/128"], 0.4: ["1", "1/64"], 0.8: ["2", "1/32"], 1.2: ["3", "3/64"], 1.6: ["4", "1/16"],
+    2.4: ["6", "3/32"], 3.2: ["8", "1/8"] };
+  const radiusText = (mm) => {
+    const a = ANSI_RADIUS[+mm];
+    if (settings.inch) return a ? `${a[1]} in (${len(+mm, 3)}) · ANSI ${a[0]}` : `${len(+mm, 3)} in`;
+    return a ? `${+mm} mm · ANSI ${a[0]}` : `${+mm} mm`;
+  };
   function feed(x, type) {
     if (x == null) return null;
     if (settings.inch) return (x / 25.4).toFixed(4).replace(/^0\./, ".");
@@ -878,7 +886,7 @@
           } else {
             const re = median(shown.map((e) => e.corner_radius_mm)) || 0.8, f = ISO_FEED[p.iso_group] || 1;
             lo = r3(0.2 * re * f); hi = r3(0.6 * re * f);
-            basis = `calculated: 0.2–0.6 × corner radius ${re} mm${f !== 1 ? `, × ${f} for ISO ${p.iso_group}` : ""}`;
+            basis = `calculated: 0.2–0.6 × corner radius ${len(re)} ${lenUnit()}${f !== 1 ? `, × ${f} for ISO ${p.iso_group}` : ""}`;
           }
         }
       }
@@ -1095,7 +1103,7 @@
       // one dropdown per filter that has something to choose from
       const optText = {
         shape: (x) => SHAPES[x] ? `${x} · ${SHAPES[x]}` : x,
-        re: (x) => `${len(+x, 2)} ${lenUnit()}`,
+        re: (x) => radiusText(x),
         cut: (x) => cap(x)
       };
       const sels = {};
@@ -1166,7 +1174,7 @@
         } else {
           const g = iso.get(r.brand), re = median(all.map((e) => e.corner_radius_mm)) || 0.8, f = ISO_FEED[g] || 1;
           r._feeds = [r3(0.2 * re * f), null, r3(0.6 * re * f)];
-          r._calc = `calculated: 0.2–0.6 × corner radius ${re} mm${f !== 1 ? `, × ${f} for ISO ${g}` : ""}`;
+          r._calc = `calculated: 0.2–0.6 × corner radius ${len(re)} ${lenUnit()}${f !== 1 ? `, × ${f} for ISO ${g}` : ""}`;
         }
       }
     }
