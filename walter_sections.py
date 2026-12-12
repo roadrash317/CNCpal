@@ -42,19 +42,21 @@ def lead(t: str) -> Optional[float]:
 
 # ---- turning ---------------------------------------------------------------------------------------------------
 
-def turning(sp: Spread, source: str) -> List[Dict]:
+def turning(sp: Spread, source: str, allow_star: bool = False) -> List[Dict]:
     t, sub = title(sp)
     shape = re.sub(r"^Cutting data for turning inserts\s*[–-]\s*", "", t).strip()
     family = f"Turning inserts – {shape}" if shape else "Turning inserts"
     out = []
     for page, pno in (("L", sp.left_index + 1), ("R", sp.left_index + 2)):
-        for r in paired_rows(sp, page):
+        for r in paired_rows(sp, page, allow_star):
             pairs = [(f, v) for f, v in zip(r["feeds"], r["speeds"]) if v is not None]
             if not pairs:
                 continue
             for g in r["grades"]:
                 row = base(r["group"], source, pno, "GENERAL TURNING", g, tool_family=family,
                            modifiers={"grade_type": r["type"], "speed_note": "vc at the feeds printed for this grade"})
+                if r.get("starred"):
+                    row["modifiers"]["catalog_note"] = "* comply with limit speeds"
                 cols = (("fn_min_mm_rev", "vc_at_fn_min_m_min"), ("fn_mid_mm_rev", "vc_at_fn_mid_m_min"),
                         ("fn_max_mm_rev", "vc_at_fn_max_m_min"))
                 if len(pairs) == 1:
@@ -423,4 +425,75 @@ def tapping(sp: Spread, source: str) -> List[Dict]:
                                         vc_at_fn_mid_m_min=float(v[0].text), values_paired=False,
                                         modifiers={"speed_note": "cutting speed", "feed_note": "feed = thread pitch",
                                                    "thread_depth": s}))
+    return out
+
+
+# ---- thread milling (General Catalogue 2017, B 1120-1121): vc and fz per cutter type, coating and diameter band -------
+
+# Column x ranges on the right page (x0 of the cell). The page prints three tool blocks: thread milling cutters
+# (TC610 / TC611 / TMC / TMG / TME / TMI ...), orbital thread milling cutters (TMO) and drill thread milling cutters (TMD).
+_TM_BLOCKS = [
+    {"family": "Thread milling cutters", "catalog": "",
+     "vc": {"uncoated": (55, 80), "coated": (80, 108)},
+     "bands": [((108, 135), None, 3.0), ((135, 162), 3.0, 7.0), ((162, 190), 7.0, 9.0), ((190, 220), 9.0, None)],
+     "note": "fz valid for a thread depth of 1 × DN; deeper threads may need more radial cuts"},
+    {"family": "Orbital thread milling cutters TMO", "catalog": "TMO",
+     "vc": {"uncoated": (220, 248), "coated": (248, 272)},
+     "bands": [((272, 298), None, 1.5), ((298, 325), 1.5, 3.0), ((325, 355), 3.0, None)],
+     "note": "fz for 3 × DN tools with Dc < 1.6 mm must be reduced by 30-50 %"},
+    {"family": "Drill thread milling cutters TMD", "catalog": "TMD",
+     "vc": {"coated": (355, 382)},
+     "bands": [((382, 408), None, 5.0, (408, 436)), ((436, 462), 5.0, 10.0, (462, 490)), ((490, 518), 10.0, None, (518, 548))],
+     "note": "fz valid for a thread depth of 1 × DN; emulsion must always be used"},
+]
+_CUTS = re.compile(r"^\(?(\d)\)?$")
+
+
+def _tm_cell(cells, lo, hi):
+    """(value, radial cuts) of the cell whose number starts in [lo, hi); the bracket that follows is the cut count."""
+    for i, w in enumerate(cells):
+        if lo <= w.x0 < hi and re.match(r"^\d", w.text):
+            m = re.match(r"^(\d+(?:[,.]\d+)?)(?:\s*\(?(\d)\)?)?$", w.text)
+            if not m:
+                return None, None
+            cuts = int(m.group(2)) if m.group(2) else None
+            if cuts is None and i + 1 < len(cells):
+                c = _CUTS.match(cells[i + 1].text)
+                if c and cells[i + 1].x0 - w.x0 < 26:
+                    cuts = int(c.group(1))
+            return num(m.group(1)), cuts
+    return None, None
+
+
+def thread_milling(sp: Spread, source: str) -> List[Dict]:
+    out = []
+    pno = sp.left_index + 2
+    for g, y in sp.rows:
+        left = [w.text for w in sp.row_cells(y, "L") if w.text in ("E", "M", "A")]
+        coolant = "".join(left)
+        cells = sp.row_cells(y, "R")
+        for b in _TM_BLOCKS:
+            for coat, (lo, hi) in b["vc"].items():
+                vc, _ = _tm_cell(cells, lo, hi)
+                if not vc:
+                    continue
+                for band in b["bands"]:
+                    (flo, fhi), dmin, dmax = band[0], band[1], band[2]
+                    fz, cuts = _tm_cell(cells, flo, fhi)
+                    if not fz:
+                        continue
+                    mods = {"speed_note": "average standard value", "feed_note": "fz = feed per tooth (mm)",
+                            "radial_cuts": cuts or 1, "catalog_note": b["note"]}
+                    if coolant:
+                        mods["coolant"] = coolant
+                    if len(band) > 3:
+                        f, _ = _tm_cell(cells, *band[3])
+                        if f:
+                            mods["f_mm_rev"] = f
+                    rng = ("≤ %g" % dmax) if dmin is None else (("> %g" % dmin) if dmax is None else "> %g to ≤ %g" % (dmin, dmax))
+                    op = f"thread milling, Dc {rng} mm" + (f", {cuts} radial cuts" if cuts and cuts > 1 else "")
+                    out.append(base(g, source, pno, "MILLING", f"solid carbide {coat}", tool_family=b["family"],
+                                    catalog_number=b["catalog"], operation=op, feed_type="fz",
+                                    dc_min_mm=dmin, dc_max_mm=dmax, fn_mid_mm_rev=fz, vc_at_fn_mid_m_min=vc,
+                                    values_paired=True, modifiers=mods))
     return out
