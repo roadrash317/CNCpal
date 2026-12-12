@@ -36,6 +36,10 @@ PERFORM = "catalog_performline_en_low.pdf"
 # grades whose counterboring / boring data the 2024 compendium prints; its values win over the 2017 catalogue's
 COMPENDIUM_BORING_GRADES = {"WSM10S", "WSM20S", "WSM30S", "WKK10S", "WKK20S", "WMP20S"}
 
+# hand-checked misprints: (page, group, grade) -> {column: (printed, corrected)}. B 623 P1 / WSM30 prints 220 / 20
+# at f 0.1 / 0.2: the trailing 0 of 200 is missing (vc falls 220 -> 200 like the WSM10 / WSM20 neighbours)
+MISPRINTS = {(1137, "P1", "WSM30"): {"vc_at_fn_max_m_min": (20.0, 200.0)}}
+
 LD = re.compile(r"^\d+ × D ?c$")
 AE = re.compile(r"^1/\d+$")
 
@@ -65,6 +69,10 @@ def general_rows(doc, source):
             for r in S.turning(sp, source, allow_star=True):
                 if r["grade"] in COMPENDIUM_BORING_GRADES:
                     continue
+                for col, (printed, fixed) in MISPRINTS.get((r["page"], r["material_code"], r["grade"]), {}).items():
+                    if r[col] == printed:
+                        r[col] = fixed
+                        r["modifiers"]["misprint"] = {"column": col, "printed": printed, "corrected": fixed}
                 # B 625 prints HW (uncoated carbide) over WK1 only; the other grades are HC
                 r.update(application="BORING", tool_family="Counterboring (indexable inserts)",
                          modifiers=dict(r["modifiers"], grade_type="HW" if r["grade"] == "WK1" else "HC",
