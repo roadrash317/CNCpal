@@ -124,7 +124,9 @@ def grade_columns(head: List[Word]) -> List[Tuple[List[str], float, float, str]]
     for w in line:
         if w.text == "/":
             continue
-        if cur and (w.x0 - cur[-1].x1 > 14) and not any(p.text == "/" and cur[-1].x1 <= p.x0 <= w.x0 for p in line):
+        slash = any(p.text == "/" and cur[-1].x1 <= p.x0 <= w.x0 for p in line) if cur else False
+        both_grades = cur and GRADE_TOKEN.match(w.text) and GRADE_TOKEN.match(cur[-1].text)
+        if cur and not slash and ((w.x0 - cur[-1].x1 > 14) or both_grades):
             cols.append(cur); cur = []
         cur.append(w)
     if cur:
@@ -135,7 +137,8 @@ def grade_columns(head: List[Word]) -> List[Tuple[List[str], float, float, str]]
         names = [w.text for w in c if GRADE_TOKEN.match(w.text) and w.text not in NOT_GRADE]
         if not names:
             continue
-        x0, x1 = c[0].x0, c[-1].x1
+        gw = [w for w in c if GRADE_TOKEN.match(w.text) and w.text not in NOT_GRADE]
+        x0, x1 = gw[0].x0, gw[-1].x1
         xc = (x0 + x1) / 2
         above = [t for t in types if t.y0 < c[0].y0]
         mt = min(above, key=lambda t: (abs(t.xc - xc) > 60, c[0].y0 - t.y0, abs(t.xc - xc))).text if above else ""
@@ -159,7 +162,7 @@ def nearest(cols: List[Word], x: float, tol: float = 14) -> Optional[int]:
     return best if best is not None and abs(cols[best].xc - x) <= tol else None
 
 
-def paired_rows(sp: Spread, page: str) -> List[Dict]:
+def paired_rows(sp: Spread, page: str, allow_star: bool = False) -> List[Dict]:
     """Rows of a page of the spread whose grades each have feed sub-columns (vc at f1 / f2 / f3), or a single
     speed column per grade when no feeds are printed. Returns dicts: grade(s), group, feeds, speeds, type."""
     head = sp.header(page)
@@ -178,7 +181,9 @@ def paired_rows(sp: Spread, page: str) -> List[Dict]:
     for i, f in enumerate(feeds):
         fcols.setdefault(owner(f.xc), []).append(i)
     for g, y in sp.rows:
-        cells = [w for w in sp.row_cells(y, page) if re.match(r"^\d{1,4}$", w.text)]
+        pat = r"^\d{1,4}\*?$" if allow_star else r"^\d{1,4}$"
+        cells = [w for w in sp.row_cells(y, page) if re.match(pat, w.text)]
+        starred = any(w.text.endswith("*") for w in cells)
         for gi, (names, x0, x1, mt) in enumerate(grades):
             if feeds and gi in fcols:
                 idx = fcols[gi]
@@ -186,12 +191,12 @@ def paired_rows(sp: Spread, page: str) -> List[Dict]:
                 for w in cells:
                     k = nearest(feeds, w.xc)
                     if k in idx:
-                        vals[k] = float(w.text)
+                        vals[k] = float(w.text.rstrip("*"))
                 if not vals:
                     continue
                 fs = [num(feeds[k].text) for k in idx]
                 vs = [vals.get(k) for k in idx]
-                out.append({"grades": names, "group": g, "feeds": fs, "speeds": vs, "type": mt})
+                out.append({"grades": names, "group": g, "feeds": fs, "speeds": vs, "type": mt, "starred": starred})
             elif not feeds:
                 vs = [float(w.text) for w in cells if abs(w.xc - centers[gi]) <= max(16, (x1 - x0) / 2 + 6)
                       and owner(w.xc) == gi]
